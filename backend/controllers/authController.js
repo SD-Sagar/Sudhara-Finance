@@ -38,7 +38,15 @@ const authCustomer = async (req, res, next) => {
     try {
         const { customerId, password } = req.body;
 
-        const customer = await Customer.findOne({ customerId });
+        const rawId = (customerId || '').trim().toUpperCase();
+        if (!rawId || !password) {
+            res.status(400);
+            return next(new Error('Please provide customer ID and password'));
+        }
+
+        // Allow logging in with either full "SH-1234" or just "1234" (case-insensitive)
+        const idCandidates = rawId.startsWith('SH-') ? [rawId] : [rawId, `SH-${rawId}`];
+        const customer = await Customer.findOne({ customerId: { $in: idCandidates } });
 
         if (customer && (await customer.matchPassword(password))) {
             if (customer.status !== 'ACTIVE') {

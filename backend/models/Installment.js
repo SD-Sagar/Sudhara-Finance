@@ -9,6 +9,9 @@ const installmentSchema = new mongoose.Schema({
     paymentDate: { type: Date },
     fine: { type: Number, default: 0 },
     penaltyAppliedDays: { type: Number, default: 0 },
+    overdueCibilDeducted: { type: Number, default: 0 },
+    overdueWaived: { type: Boolean, default: false },
+    overdueWaivedAt: { type: Date, default: null },
     paymentMethod: { type: String, enum: ['Cash', 'Online'], default: null },
     verifiedBy: { type: String } // Admin who verified (e.g. 'admin')
 }, { timestamps: true });

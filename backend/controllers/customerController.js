@@ -22,22 +22,48 @@ const generateRandomPassword = () => {
     return Math.random().toString(36).slice(-8);
 };
 
-// @desc    Get all customers
+// @desc    Get all customers (supports server-side pagination & search)
 // @route   GET /api/customers
 // @access  Private/Admin
 const getAllCustomers = async (req, res, next) => {
     try {
-        const { search } = req.query;
+        const { search, page, limit } = req.query;
         let query = {};
-        if (search) {
+        if (search && search.trim()) {
+            const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const searchRegex = { $regex: escaped, $options: 'i' };
             query = {
                 $or: [
-                    { name: { $regex: search, $options: 'i' } },
-                    { customerId: { $regex: search, $options: 'i' } }
+                    { name: searchRegex },
+                    { customerId: searchRegex }
                 ]
             };
         }
-        const customers = await Customer.find(query).select('-password');
+
+        // Paginated response when page or limit is passed
+        if (page !== undefined || limit !== undefined) {
+            const pageNum = Math.max(1, parseInt(page, 10) || 1);
+            const limitNum = Math.max(1, Math.min(100, parseInt(limit, 10) || 12));
+            const totalCustomers = await Customer.countDocuments(query);
+            const totalPages = Math.max(1, Math.ceil(totalCustomers / limitNum));
+            const safePage = Math.min(pageNum, totalPages);
+
+            const customers = await Customer.find(query)
+                .select('name customerId photoUrl status cibilScore createdAt')
+                .sort({ createdAt: -1 })
+                .skip((safePage - 1) * limitNum)
+                .limit(limitNum);
+
+            return res.json({
+                customers,
+                page: safePage,
+                limit: limitNum,
+                totalPages,
+                totalCustomers
+            });
+        }
+
+        const customers = await Customer.find(query).select('-password').sort({ createdAt: -1 });
         res.json(customers);
     } catch (error) {
         next(error);
@@ -49,7 +75,7 @@ const getAllCustomers = async (req, res, next) => {
 // @access  Private/Admin
 const getCustomerById = async (req, res, next) => {
     try {
-        await applyOverdueFinesAndCibil();
+        await applyOverdueFinesAndCibil({ customerId: req.params.id });
         const customer = await Customer.findById(req.params.id).select('-password');
         if (!customer) {
             res.status(404);

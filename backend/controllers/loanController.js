@@ -187,7 +187,7 @@ const approveLoan = async (req, res, next) => {
 // @access  Private/Customer
 const getMyLoans = async (req, res, next) => {
     try {
-        await applyOverdueFinesAndCibil();
+        await applyOverdueFinesAndCibil({ customerId: req.user._id });
         const loans = await Loan.find({ customer: req.user._id }).sort({ createdAt: -1 });
         res.json(loans);
     } catch (error) {
@@ -200,7 +200,7 @@ const getMyLoans = async (req, res, next) => {
 // @access  Private
 const getLoanDetails = async (req, res, next) => {
     try {
-        await applyOverdueFinesAndCibil();
+        await applyOverdueFinesAndCibil({ loanId: req.params.id });
         const loan = await Loan.findById(req.params.id).populate('customer', 'name customerId');
         if (!loan) {
             res.status(404);
