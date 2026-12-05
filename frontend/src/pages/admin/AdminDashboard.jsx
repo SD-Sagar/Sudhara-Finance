@@ -24,6 +24,9 @@ const AdminDashboard = () => {
   const toggleLoan = (loanId) => setExpandedLoans(prev => ({...prev, [loanId]: !prev[loanId]}));
   const [selectedLoanRequest, setSelectedLoanRequest] = useState(null);
   const [selectedInstallments, setSelectedInstallments] = useState([]);
+  const [customerPage, setCustomerPage] = useState(1);
+  const [customerTotalPages, setCustomerTotalPages] = useState(1);
+  const [customerTotalCount, setCustomerTotalCount] = useState(0);
   
   // WhatsApp / SMS Message Template Modal State
   const [whatsappModal, setWhatsappModal] = useState({
@@ -265,7 +268,29 @@ const AdminDashboard = () => {
     });
   };
 
+  const fetchCustomersPage = async (page = 1, search = '') => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.get('/api/customers', {
+        params: { page, limit: 12, search }
+      });
+      setCustomers(data.customers || []);
+      setCustomerPage(data.page || 1);
+      setCustomerTotalPages(data.totalPages || 1);
+      setCustomerTotalCount(data.totalCustomers || 0);
+    } catch (err) {
+      setError('Failed to fetch customers');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const fetchData = async () => {
+    if (activeTab === 'customers') {
+      await fetchCustomersPage(customerPage, searchQuery);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -275,9 +300,6 @@ const AdminDashboard = () => {
       } else if (activeTab === 'loans') {
         const { data } = await api.get('/api/loans/requests');
         setLoanRequests(data);
-      } else if (activeTab === 'customers') {
-        const { data } = await api.get('/api/customers');
-        setCustomers(data);
       }
     } catch (err) {
       setError('Failed to fetch data');
@@ -306,6 +328,14 @@ const AdminDashboard = () => {
     fetchNotifications();
     setSelectedCustomer(null);
   }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'customers') return;
+    const timer = setTimeout(() => {
+      fetchCustomersPage(1, searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Removed auto-calculate useEffects to prevent infinite loops
   // Actions - Registrations
@@ -486,7 +516,7 @@ const AdminDashboard = () => {
 
     const count = selectedInstallments.length;
     try {
-      await api.put(`/api/installments/bulk-pay`, { 
+      const { data } = await api.put(`/api/installments/bulk-pay`, { 
         installmentIds: selectedInstallments, 
         paymentMethod, 
         paymentDate 
@@ -495,16 +525,33 @@ const AdminDashboard = () => {
       viewCustomerProfile(selectedCustomer._id);
 
       const actualPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
+      const fineNote = (data.totalFine || 0) > 0 ? ` (Principal: ₹${data.totalAmount} + Late Fine: ₹${data.totalFine} = Total Paid: ₹${data.totalPaid})` : (data.totalPaid ? ` (Total Paid: ₹${data.totalPaid})` : '');
       openWhatsAppDialog({
         customerId: selectedCustomer.customerId,
         customerName: selectedCustomer.name,
         phone: selectedCustomer.whatsappNumber || selectedCustomer.mobileNumber,
         actionTitle: 'Bulk Installments Payment Received',
-        actionDetails: `${count} installments marked as PAID via ${paymentMethod}.`,
+        actionDetails: `${data.paidCount || count} installments marked as PAID via ${paymentMethod}${fineNote}.`,
         dateObj: actualPaymentDate
       });
     } catch (err) {
       alert(err.response?.data?.message || 'Error marking bulk as paid');
+    }
+  };
+
+  const handleCancelOverdue = async (inst) => {
+    const hasFine = (inst.fine || 0) > 0;
+    const msg = hasFine
+      ? `Cancel overdue for installment due ${new Date(inst.dueDate).toLocaleDateString('en-GB')}? This will reset status to PENDING, waive the ₹${inst.fine} fine, and restore any deducted CIBIL points.`
+      : `Cancel overdue status for installment due ${new Date(inst.dueDate).toLocaleDateString('en-GB')}?`;
+    if (!window.confirm(msg)) return;
+
+    try {
+      const { data } = await api.put(`/api/installments/${inst._id}/cancel-overdue`);
+      await viewCustomerProfile(selectedCustomer._id);
+      alert(data.message || 'Overdue cancelled successfully.');
+    } catch (err) {
+      alert(err.response?.data?.message || 'Error cancelling overdue');
     }
   };
 
@@ -652,6 +699,11 @@ const AdminDashboard = () => {
     doc.setTextColor(188, 123, 31); // #bc7b1f
     doc.text(`Full Loan History`, 14, 45);
 
+    const paidList = (loanData.installments || []).filter(i => i.status === 'PAID');
+    const totalPrincipalPaid = paidList.reduce((sum, i) => sum + (i.amount || 0), 0);
+    const totalFinesPaid = paidList.reduce((sum, i) => sum + (i.fine || 0), 0);
+    const totalPaid = totalPrincipalPaid + totalFinesPaid;
+
     // Customer Info
     doc.setFontSize(12);
     doc.setTextColor(0, 0, 0);
@@ -659,6 +711,8 @@ const AdminDashboard = () => {
     doc.text(`Customer ID: ${customer.customerId}`, 14, 62);
     doc.text(`Loan Amount: Rs. ${loanData.loan.approvedAmount}`, 14, 69);
     doc.text(`Duration: ${loanData.loan.duration}`, 14, 76);
+    doc.text(`Payments Paid: ${paidList.length} / ${loanData.loan.totalInstallments}`, 120, 62);
+    doc.text(`Total Paid So Far: Rs. ${totalPaid}${totalFinesPaid > 0 ? ` (incl. Rs. ${totalFinesPaid} fine)` : ''}`, 120, 69);
     let startTableY = 85;
     if (loanData.loan.loanReceivedDate) {
       doc.text(`Loan Received Date: ${new Date(loanData.loan.loanReceivedDate).toLocaleDateString('en-GB')}`, 14, 83);
@@ -669,11 +723,17 @@ const AdminDashboard = () => {
     const tableRows = [];
 
     loanData.installments.forEach(inst => {
+      const fineDisplay = inst.fine > 0
+        ? `Rs. ${inst.fine}`
+        : (inst.overdueWaived ? 'Rs. 0 (Waived)' : '0');
+      const statusDisplay = (inst.overdueWaived && inst.status === 'PENDING')
+        ? 'PENDING (Overdue Waived)'
+        : inst.status;
       tableRows.push([
         new Date(inst.dueDate).toLocaleDateString('en-GB'),
         inst.amount,
-        inst.fine,
-        inst.status,
+        fineDisplay,
+        statusDisplay,
         inst.paymentDate ? new Date(inst.paymentDate).toLocaleDateString('en-GB') : '-'
       ]);
     });
@@ -733,18 +793,33 @@ const AdminDashboard = () => {
     doc.setDrawColor(188, 123, 31);
     doc.line(14, sepLineY, 196, sepLineY);
 
+    const fineAmount = installment.fine || 0;
+    const totalPaid = (installment.amount || 0) + fineAmount;
+
     doc.setFontSize(14);
     doc.setTextColor(103, 60, 28);
-    doc.text(`Amount Paid: Rs. ${installment.amount}`, 14, 100 + extraOffset);
-    if(installment.fine > 0) {
-        doc.text(`Late Fine Paid: Rs. ${installment.fine}`, 14, 110 + extraOffset);
+    let yPos = 100 + extraOffset;
+    doc.text(`Installment Amount: Rs. ${installment.amount}`, 14, yPos);
+    yPos += 10;
+    if (fineAmount > 0) {
+        doc.text(`Late Fine Paid: Rs. ${fineAmount}`, 14, yPos);
+        yPos += 10;
+    } else if (installment.overdueWaived) {
+        doc.setFontSize(12);
+        doc.text(`Late Fine: Rs. 0 (Overdue Cancelled / Waived)`, 14, yPos);
+        doc.setFontSize(14);
+        yPos += 10;
     }
-    doc.text(`Payment Method: ${installment.paymentMethod || 'Cash'}`, 14, (installment.fine > 0 ? 120 : 110) + extraOffset);
+    doc.setFont(undefined, 'bold');
+    doc.text(`Total Paid: Rs. ${totalPaid}`, 14, yPos);
+    doc.setFont(undefined, 'normal');
+    yPos += 10;
+    doc.text(`Payment Method: ${installment.paymentMethod || 'Cash'}`, 14, yPos);
 
-    doc.line(14, 135 + extraOffset, 196, 135 + extraOffset);
+    doc.line(14, yPos + 15, 196, yPos + 15);
 
     doc.setFontSize(12);
-    doc.text(`Authorized Signatory: _________________________`, 110, 170 + extraOffset);
+    doc.text(`Authorized Signatory: _________________________`, 110, yPos + 45);
 
     doc.save(`Receipt_${customer.customerId}_${installment._id.substring(0, 6)}.pdf`);
   };
@@ -769,10 +844,17 @@ const AdminDashboard = () => {
     }
   };
 
-  const filteredCustomers = customers.filter(c => 
-    c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    c.customerId.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const getPaginationNumbers = (current, total) => {
+    if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+    const pages = [1];
+    if (current > 3) pages.push('...');
+    for (let i = Math.max(2, current - 1); i <= Math.min(total - 1, current + 1); i++) {
+      pages.push(i);
+    }
+    if (current < total - 2) pages.push('...');
+    pages.push(total);
+    return pages;
+  };
 
   return (
     <div>
@@ -984,36 +1066,91 @@ const AdminDashboard = () => {
       {/* CUSTOMERS TAB */}
       {activeTab === 'customers' && !selectedCustomer && (
         <div className="space-y-4">
-          <div className="mb-4">
+          <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <input 
               type="text" 
               placeholder={t('search_customer')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full md:w-1/2 border border-[#d79e27] rounded px-4 py-2 focus:outline-none focus:border-[#fbf8eb]0"
+              className="w-full md:w-1/2 border border-[#d79e27] rounded px-4 py-2 focus:outline-none focus:border-[#bc7b1f]"
             />
+            <span className="text-sm text-[#965a1a] font-medium">
+              {customerTotalCount} {customerTotalCount === 1 ? 'Customer' : 'Customers'} {searchQuery.trim() ? 'matched' : 'total'}
+            </span>
           </div>
-          {filteredCustomers.length === 0 && <p className="text-[#d79e27]">{t('no_customers_found')}</p>}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredCustomers.map(c => (
-              <div 
-                key={c._id} 
-                className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition cursor-pointer flex flex-col items-center text-center" 
-                onClick={() => viewCustomerProfile(c._id)}
-              >
-                <img 
-                  src={c.photoUrl || 'https://via.placeholder.com/150'} 
-                  alt={c.name} 
-                  className="w-20 h-20 rounded-full object-cover border-4 border-[#fbf8eb] mb-3"
-                />
-                <h3 className="font-bold text-lg text-[#7b481c]">{c.name}</h3>
-                <span className="text-[#bc7b1f] font-medium mb-3">{c.customerId}</span>
-                <span className={`px-3 py-1 text-xs font-bold rounded-full ${c.status === 'ACTIVE' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                  {c.status}
-                </span>
+          {loading && customers.length === 0 ? (
+            <p className="text-[#bc7b1f]">Loading customers...</p>
+          ) : customers.length === 0 ? (
+            <p className="text-[#d79e27]">{t('no_customers_found')}</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                {customers.map(c => (
+                  <div 
+                    key={c._id} 
+                    className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition cursor-pointer flex flex-col items-center text-center" 
+                    onClick={() => viewCustomerProfile(c._id)}
+                  >
+                    <img 
+                      src={c.photoUrl || 'https://via.placeholder.com/150'} 
+                      alt={c.name} 
+                      className="w-14 h-14 rounded-full object-cover border-2 border-[#fbf8eb] mb-2"
+                    />
+                    <h3 className="font-bold text-sm text-[#7b481c] line-clamp-1">{c.name}</h3>
+                    <span className="text-xs text-[#bc7b1f] font-medium mb-2">{c.customerId}</span>
+                    <span className={`px-2.5 py-0.5 text-[11px] font-bold rounded-full ${c.status === 'ACTIVE' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                      {c.status}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+
+              {customerTotalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gray-200 mt-4">
+                  <span className="text-xs text-gray-500">
+                    Page {customerPage} of {customerTotalPages}
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={customerPage <= 1 || loading}
+                      onClick={() => fetchCustomersPage(customerPage - 1, searchQuery)}
+                      className="px-3 py-1.5 rounded-lg border border-[#d79e27] text-sm font-medium text-[#7b481c] bg-white hover:bg-[#fbf8eb] disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      Previous
+                    </button>
+                    {getPaginationNumbers(customerPage, customerTotalPages).map((item, idx) =>
+                      item === '...' ? (
+                        <span key={`ellipsis-${idx}`} className="px-2 text-gray-400">...</span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          disabled={loading}
+                          onClick={() => fetchCustomersPage(item, searchQuery)}
+                          className={`px-3 py-1.5 rounded-lg text-sm font-bold transition ${
+                            customerPage === item
+                              ? 'bg-[#bc7b1f] text-white shadow-sm'
+                              : 'border border-gray-200 bg-white text-[#7b481c] hover:bg-[#fbf8eb]'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      disabled={customerPage >= customerTotalPages || loading}
+                      onClick={() => fetchCustomersPage(customerPage + 1, searchQuery)}
+                      className="px-3 py-1.5 rounded-lg border border-[#d79e27] text-sm font-medium text-[#7b481c] bg-white hover:bg-[#fbf8eb] disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -1181,7 +1318,10 @@ const AdminDashboard = () => {
           
           <div className="space-y-6">
             {selectedCustomer.loansData?.map(data => {
-              const totalPaid = data.installments.filter(i => i.status === 'PAID').reduce((sum, i) => sum + i.amount, 0);
+              const paidInstallments = data.installments.filter(i => i.status === 'PAID');
+              const totalPrincipalPaid = paidInstallments.reduce((sum, i) => sum + (i.amount || 0), 0);
+              const totalFinesPaid = paidInstallments.reduce((sum, i) => sum + (i.fine || 0), 0);
+              const totalPaid = totalPrincipalPaid + totalFinesPaid;
               const isExpanded = expandedLoans[data.loan._id];
               return (
               <div key={data.loan._id} className="bg-white rounded border overflow-hidden shadow-sm">
@@ -1199,7 +1339,12 @@ const AdminDashboard = () => {
                     <p className="text-sm text-[#bc7b1f] ml-7">
                       Start Date: {new Date(data.loan.startDate).toLocaleDateString('en-GB')} | Duration: {data.loan.duration} | Status: {data.loan.status}
                     </p>
-                    <p className="text-sm font-bold text-green-700 ml-7 mt-1">Total Paid So Far: ₹{totalPaid}</p>
+                    <p className="text-sm font-bold text-green-700 ml-7 mt-1">
+                      Payments Made: {paidInstallments.length} / {data.loan.totalInstallments} | Total Paid So Far: ₹{totalPaid}
+                      {totalFinesPaid > 0 && (
+                        <span className="text-xs font-normal text-gray-600 ml-1">(₹{totalPrincipalPaid} + ₹{totalFinesPaid} fine)</span>
+                      )}
+                    </p>
 
                     {/* Loan Received Date in Collapsed Header */}
                     <div className="ml-7 mt-2 flex flex-wrap items-center gap-2" onClick={e => e.stopPropagation()}>
@@ -1259,7 +1404,7 @@ const AdminDashboard = () => {
                     )}
                   </div>
                   <div className="text-right flex flex-col items-end gap-2">
-                    <p className="text-sm font-medium">{data.loan.completedInstallments} / {data.loan.totalInstallments} Paid</p>
+                    <p className="text-sm font-medium">{paidInstallments.length} / {data.loan.totalInstallments} Payments Paid</p>
                     <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                       <button 
                         onClick={() => handleDownloadLoanPDF(data, selectedCustomer)}
@@ -1378,25 +1523,42 @@ const AdminDashboard = () => {
                           ) : '-'}
                         </td>
                         <td className="px-4 py-2">
-                          <span className={`px-2 py-1 rounded text-xs ${
-                            inst.status === 'PAID' ? 'bg-green-100 text-green-800' :
-                            inst.status === 'OVERDUE' ? 'bg-red-100 text-red-800 font-bold' :
-                            'bg-yellow-100 text-yellow-800'
-                          }`}>
-                            {inst.status}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`px-2 py-1 rounded text-xs ${
+                              inst.status === 'PAID' ? 'bg-green-100 text-green-800' :
+                              inst.status === 'OVERDUE' ? 'bg-red-100 text-red-800 font-bold' :
+                              'bg-yellow-100 text-yellow-800'
+                            }`}>
+                              {inst.status}
+                            </span>
+                            {inst.overdueWaived && (
+                              <span className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                                Overdue Waived
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-2">
                           {inst.status !== 'PAID' && (
-                            <button 
-                              onClick={() => handleMarkPaid(inst._id)}
-                              className="text-[#bc7b1f] hover:underline font-medium"
-                            >
-                              Mark Paid
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button 
+                                onClick={() => handleMarkPaid(inst._id)}
+                                className="text-[#bc7b1f] hover:underline font-medium"
+                              >
+                                Mark Paid
+                              </button>
+                              {(inst.status === 'OVERDUE' || (inst.fine || 0) > 0) && (
+                                <button
+                                  onClick={() => handleCancelOverdue(inst)}
+                                  className="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded hover:bg-red-100 transition font-medium"
+                                >
+                                  Cancel Overdue
+                                </button>
+                              )}
+                            </div>
                           )}
                           {inst.status === 'PAID' && (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="text-[#d79e27]">Paid on {new Date(inst.paymentDate).toLocaleDateString('en-GB')}</span>
                               <button 
                                 onClick={() => handleDownloadReceipt(inst, data, selectedCustomer)}
@@ -1409,12 +1571,17 @@ const AdminDashboard = () => {
                               </button>
                               <button 
                                 onClick={() => {
+                                  const fineText = (inst.fine || 0) > 0
+                                    ? ` (Amount: ₹${inst.amount} + Late Fine: ₹${inst.fine} = Total Paid: ₹${inst.amount + inst.fine})`
+                                    : inst.overdueWaived
+                                      ? ` Amount: ₹${inst.amount} (Overdue Waived)`
+                                      : ` Amount: ₹${inst.amount}`;
                                   openWhatsAppDialog({
                                     customerId: selectedCustomer.customerId,
                                     customerName: selectedCustomer.name,
                                     phone: selectedCustomer.whatsappNumber || selectedCustomer.mobileNumber,
                                     actionTitle: 'Installment Payment Received',
-                                    actionDetails: `Installment of ₹${inst.amount} marked as PAID via ${inst.paymentMethod || 'Cash'}.`,
+                                    actionDetails: `Installment marked as PAID via ${inst.paymentMethod || 'Cash'}.${fineText}.`,
                                     dateObj: inst.paymentDate
                                   });
                                 }}

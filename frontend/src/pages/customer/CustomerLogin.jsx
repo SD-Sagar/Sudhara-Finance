@@ -47,14 +47,14 @@ const CustomerLogin = () => {
       
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-[#965a1a] font-medium mb-1">Customer ID (SH-XXXX)</label>
+          <label className="block text-[#965a1a] font-medium mb-1">Customer ID (SH-XXXX or XXXX)</label>
           <input 
             type="text" 
             value={customerId}
             onChange={(e) => setCustomerId(e.target.value)}
             className="w-full border border-[#d79e27] rounded px-3 py-2 focus:outline-none focus:border-[#d79e27]"
             required 
-            placeholder="e.g. SH-1234"
+            placeholder="e.g. SH-1234 or 1234"
           />
         </div>
         <div>

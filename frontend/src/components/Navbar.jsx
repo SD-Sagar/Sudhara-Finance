@@ -64,9 +64,11 @@ const Navbar = () => {
           
           {userInfo ? (
             <div className="flex items-center gap-2 md:gap-4 flex-wrap justify-end">
-              {userInfo.role === 'CUSTOMER' && userInfo.photoUrl && (
-                <div className="flex items-center gap-1 md:gap-3 bg-[#7b481c]/80 pr-2 md:pr-4 rounded-full border border-[#d79e27] shadow-inner">
-                  <img src={userInfo.photoUrl} alt="Profile" className="w-6 h-6 md:w-12 md:h-12 lg:w-14 lg:h-14 rounded-full object-cover border border-[#e7cb68]" />
+              {userInfo.role === 'CUSTOMER' && (
+                <div className={`flex items-center gap-1 md:gap-3 bg-[#7b481c]/80 ${userInfo.photoUrl ? 'pr-2 md:pr-4' : 'px-3 py-1 md:px-4 md:py-1.5'} rounded-full border border-[#d79e27] shadow-inner`}>
+                  {userInfo.photoUrl && (
+                    <img src={userInfo.photoUrl} alt="Profile" className="w-6 h-6 md:w-12 md:h-12 lg:w-14 lg:h-14 rounded-full object-cover border border-[#e7cb68]" />
+                  )}
                   <div className="flex flex-col justify-center">
                     <span className="text-[8px] md:text-xs text-[#efdf9e] uppercase tracking-wider leading-none mt-1">CIBIL</span>
                     <span className="text-[10px] md:text-sm lg:text-base font-bold text-[#f5eecc] leading-none">{userInfo.cibilScore || 600}</span>

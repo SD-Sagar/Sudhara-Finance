@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { setCredentials } from '../../features/auth/authSlice';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
 import jsPDF from 'jspdf';
 
 const CustomerDashboard = () => {
   const { t } = useLanguage();
+  const dispatch = useDispatch();
+  const { userInfo } = useSelector((state) => state.auth);
   const [loans, setLoans] = useState([]);
   const [loanRequests, setLoanRequests] = useState([]);
   const [customerProfile, setCustomerProfile] = useState(null);
@@ -99,30 +103,46 @@ const CustomerDashboard = () => {
     doc.setDrawColor(188, 123, 31);
     doc.line(14, sepLineY, 196, sepLineY);
 
+    const fineAmount = installment.fine || 0;
+    const totalPaid = (installment.amount || 0) + fineAmount;
+
     doc.setFontSize(14);
     doc.setTextColor(103, 60, 28);
-    doc.text(`Amount Paid: Rs. ${installment.amount}`, 14, 100 + extraOffset);
-    if (installment.fine > 0) {
-      doc.text(`Late Fine Paid: Rs. ${installment.fine}`, 14, 110 + extraOffset);
+    let yPos = 100 + extraOffset;
+    doc.text(`Installment Amount: Rs. ${installment.amount}`, 14, yPos);
+    yPos += 10;
+    if (fineAmount > 0) {
+      doc.text(`Late Fine Paid: Rs. ${fineAmount}`, 14, yPos);
+      yPos += 10;
+    } else if (installment.overdueWaived) {
+      doc.setFontSize(12);
+      doc.text(`Late Fine: Rs. 0 (Overdue Cancelled / Waived)`, 14, yPos);
+      doc.setFontSize(14);
+      yPos += 10;
     }
-    doc.text(`Payment Method: ${installment.paymentMethod || 'Cash'}`, 14, (installment.fine > 0 ? 120 : 110) + extraOffset);
+    doc.setFont(undefined, 'bold');
+    doc.text(`Total Paid: Rs. ${totalPaid}`, 14, yPos);
+    doc.setFont(undefined, 'normal');
+    yPos += 10;
+    doc.text(`Payment Method: ${installment.paymentMethod || 'Cash'}`, 14, yPos);
 
-    doc.line(14, 135 + extraOffset, 196, 135 + extraOffset);
+    doc.line(14, yPos + 15, 196, yPos + 15);
 
     doc.setFontSize(12);
-    doc.text(`Authorized Signatory: _________________________`, 110, 170 + extraOffset);
+    doc.text(`Authorized Signatory: _________________________`, 110, yPos + 45);
 
     doc.save(`Receipt_${customerProfile?.customerId || 'loan'}_${installment._id.substring(0, 6)}.pdf`);
   };
 
   const fetchLoans = async () => {
     try {
-      // Get loans
+      // Get loans (also runs customer-scoped overdue & CIBIL check)
       const { data } = await api.get('/api/loans/myloans');
       
-      // Get profile
+      // Get fresh profile (with up-to-date CIBIL score) & sync Redux Navbar
       const profileRes = await api.get('/api/auth/profile');
       setCustomerProfile(profileRes.data);
+      dispatch(setCredentials({ ...(userInfo || {}), ...profileRes.data, role: 'CUSTOMER' }));
 
       // For each loan, fetch details (installments)
       const loansWithDetails = await Promise.all(
@@ -267,7 +287,12 @@ const CustomerDashboard = () => {
 
       {activeTab === 'active' && loans.length > 0 && (
         <div className="space-y-8">
-          {loans.map(({ loan, installments }) => (
+          {loans.map(({ loan, installments }) => {
+            const paidInstallments = installments.filter(i => i.status === 'PAID');
+            const totalPrincipalPaid = paidInstallments.reduce((sum, i) => sum + (i.amount || 0), 0);
+            const totalFinesPaid = paidInstallments.reduce((sum, i) => sum + (i.fine || 0), 0);
+            const totalPaid = totalPrincipalPaid + totalFinesPaid;
+            return (
             <div key={loan._id} className="bg-[#fbf8eb] rounded-xl shadow-lg border border-[#e1b73e] overflow-hidden border border-gray-200">
               <div 
                 className="p-6 bg-[#fbf8eb] hover:bg-[#f5eecc] cursor-pointer transition flex flex-wrap justify-between items-center gap-4"
@@ -291,6 +316,12 @@ const CustomerDashboard = () => {
                       </div>
                     );
                   })()}
+                  <p className="text-sm font-bold text-green-700 mt-1">
+                    Payments Made: {paidInstallments.length} / {loan.totalInstallments} | Total Paid So Far: ₹{totalPaid}
+                    {totalFinesPaid > 0 && (
+                      <span className="text-xs font-normal text-gray-600 ml-1">(₹{totalPrincipalPaid} + ₹{totalFinesPaid} fine)</span>
+                    )}
+                  </p>
                   {loan.loanReceivedDate && (
                     <p className="text-xs font-semibold text-emerald-900 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1.5 mt-2">
                       <span>💰 {t('loan_received_date')}:</span>
@@ -305,8 +336,8 @@ const CustomerDashboard = () => {
                     }`}>
                       {loan.status}
                     </span>
-                    <p className="text-sm text-[#d79e27] mt-2">
-                      {loan.completedInstallments} / {loan.totalInstallments} Paid
+                    <p className="text-sm text-[#d79e27] mt-2 font-medium">
+                      {paidInstallments.length} / {loan.totalInstallments} Paid
                     </p>
                   </div>
                   <div className="text-[#fbf8eb]0">
@@ -361,13 +392,20 @@ const CustomerDashboard = () => {
                             ) : '-'}
                           </td>
                           <td className="px-4 py-3 text-sm">
-                            <span className={`px-2 py-1 rounded text-xs font-medium ${
-                              inst.status === 'PAID' ? 'bg-green-100 text-green-800' :
-                              inst.status === 'OVERDUE' ? 'bg-red-100 text-red-800 font-bold' :
-                              'bg-yellow-100 text-yellow-800'
-                            }`}>
-                              {inst.status}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={`px-2 py-1 rounded text-xs font-medium ${
+                                inst.status === 'PAID' ? 'bg-green-100 text-green-800' :
+                                inst.status === 'OVERDUE' ? 'bg-red-100 text-red-800 font-bold' :
+                                'bg-yellow-100 text-yellow-800'
+                              }`}>
+                                {inst.status}
+                              </span>
+                              {inst.overdueWaived && (
+                                <span className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                                  Overdue Waived
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-4 py-3 text-sm">
                             {isUnlocked && (
@@ -401,7 +439,8 @@ const CustomerDashboard = () => {
               </div>
               )}
             </div>
-          ))}
+          );
+          })}
         </div>
       )}
 
