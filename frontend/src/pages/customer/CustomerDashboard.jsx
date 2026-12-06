@@ -3,7 +3,6 @@ import { useDispatch, useSelector } from 'react-redux';
 import { setCredentials } from '../../features/auth/authSlice';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
-import jsPDF from 'jspdf';
 
 const CustomerDashboard = () => {
   const { t } = useLanguage();
@@ -67,6 +66,7 @@ const CustomerDashboard = () => {
   };
 
   const handleDownloadReceipt = async (installment, loan) => {
+    const { default: jsPDF } = await import('jspdf');
     const doc = new jsPDF();
     const logoData = await getLogoBase64();
     if (logoData) {
@@ -136,25 +136,13 @@ const CustomerDashboard = () => {
 
   const fetchLoans = async () => {
     try {
-      // Get loans (also runs customer-scoped overdue & CIBIL check)
-      const { data } = await api.get('/api/loans/myloans');
-      
-      // Get fresh profile (with up-to-date CIBIL score) & sync Redux Navbar
-      const profileRes = await api.get('/api/auth/profile');
-      setCustomerProfile(profileRes.data);
-      dispatch(setCredentials({ ...(userInfo || {}), ...profileRes.data, role: 'CUSTOMER' }));
-
-      // For each loan, fetch details (installments)
-      const loansWithDetails = await Promise.all(
-        data.map(async (loan) => {
-          const res = await api.get(`/api/loans/${loan._id}`);
-          return res.data;
-        })
-      );
-      setLoans(loansWithDetails);
-      
-      const requestsRes = await api.get('/api/loans/my-requests');
-      setLoanRequests(requestsRes.data);
+      const { data } = await api.get('/api/loans/my-dashboard');
+      if (data.profile) {
+        setCustomerProfile(data.profile);
+        dispatch(setCredentials({ ...(userInfo || {}), ...data.profile, role: 'CUSTOMER' }));
+      }
+      setLoans(data.loansData || []);
+      setLoanRequests(data.loanRequests || []);
     } catch (err) {
       setError('Failed to fetch loans');
     } finally {

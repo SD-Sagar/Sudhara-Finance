@@ -20,6 +20,11 @@ const registrationRequestSchema = new mongoose.Schema({
     status: { type: String, enum: ['PENDING', 'APPROVED', 'REJECTED'], default: 'PENDING' }
 }, { timestamps: true });
 
+registrationRequestSchema.index({ status: 1, createdAt: -1 });
+registrationRequestSchema.index({ aadhaarHash: 1 });
+registrationRequestSchema.index({ panHash: 1 });
+registrationRequestSchema.index({ emailHash: 1 });
+
 const mongooseFieldEncryption = require('mongoose-field-encryption').fieldEncryption;
 registrationRequestSchema.plugin(mongooseFieldEncryption, {
     fields: ['aadhaar', 'pan', 'voterId', 'mobileNumber', 'whatsappNumber', 'email', 'permanentAddress'],

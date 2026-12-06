@@ -6,6 +6,7 @@ const {
     getLoanRequests,
     rejectLoanRequest,
     approveLoan,
+    getMyLoanDashboard,
     getMyLoans,
     getLoanDetails,
     getMyLoanRequests,
@@ -20,6 +21,7 @@ router.get('/requests', protect, admin, getLoanRequests);
 router.post('/request/:id/reject', protect, admin, rejectLoanRequest);
 router.post('/approve/:id', protect, admin, approveLoan);
 router.put('/:id/received-date', protect, admin, updateLoanReceivedDate);
+router.get('/my-dashboard', protect, customer, getMyLoanDashboard);
 router.get('/myloans', protect, customer, getMyLoans);
 router.get('/my-requests', protect, customer, getMyLoanRequests);
 router.post('/request/:id/cancel-request', protect, customer, requestCancellation);

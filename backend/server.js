@@ -3,6 +3,7 @@ const dotenv = require('dotenv');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
+const compression = require('compression');
 const connectDB = require('./config/db');
 
 // Load env vars
@@ -12,6 +13,9 @@ dotenv.config();
 connectDB();
 
 const app = express();
+
+// Enable gzip compression for all API responses
+app.use(compression());
 
 // Security Middlewares
 app.use(helmet());

@@ -8,9 +8,19 @@ const Installment = require('../models/Installment');
 const getAdminNotifications = async (req, res, next) => {
     try {
         const notifications = [];
+        const dateThreshold = new Date();
+        dateThreshold.setDate(dateThreshold.getDate() + 3);
+
+        const [pendingRegistrations, pendingLoans, urgentInstallments] = await Promise.all([
+            RegistrationRequest.countDocuments({ status: 'PENDING' }),
+            LoanRequest.countDocuments({ status: 'PENDING' }),
+            Installment.countDocuments({
+                status: { $in: ['PENDING', 'OVERDUE'] },
+                dueDate: { $lte: dateThreshold }
+            })
+        ]);
 
         // 1. Pending Registrations
-        const pendingRegistrations = await RegistrationRequest.countDocuments({ status: 'PENDING' });
         if (pendingRegistrations > 0) {
             notifications.push({
                 id: 'notif_reg',
@@ -22,7 +32,6 @@ const getAdminNotifications = async (req, res, next) => {
         }
 
         // 2. Pending Loan Requests
-        const pendingLoans = await LoanRequest.countDocuments({ status: 'PENDING' });
         if (pendingLoans > 0) {
             notifications.push({
                 id: 'notif_loan',
@@ -34,14 +43,6 @@ const getAdminNotifications = async (req, res, next) => {
         }
 
         // 3. Upcoming and Overdue Installments (due in <= 3 days or already overdue)
-        const dateThreshold = new Date();
-        dateThreshold.setDate(dateThreshold.getDate() + 3);
-
-        const urgentInstallments = await Installment.countDocuments({
-            status: { $in: ['PENDING', 'OVERDUE'] },
-            dueDate: { $lte: dateThreshold }
-        });
-
         if (urgentInstallments > 0) {
             notifications.push({
                 id: 'notif_inst',

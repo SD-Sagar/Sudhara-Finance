@@ -2,6 +2,7 @@ const LoanRequest = require('../models/LoanRequest');
 const Loan = require('../models/Loan');
 const Installment = require('../models/Installment');
 const User = require('../models/User');
+const Customer = require('../models/Customer');
 const { applyOverdueFinesAndCibil } = require('./installmentController');
 // const sendEmail = require('../utils/sendEmail');
 const sendEmail = async () => {}; // NODEMAILER DISABLED AS REQUESTED
@@ -182,13 +183,49 @@ const approveLoan = async (req, res, next) => {
     }
 };
 
+// @desc    Get bundled customer dashboard data (profile, loans + installments, loan requests) in 1 round-trip
+// @route   GET /api/loans/my-dashboard
+// @access  Private/Customer
+const getMyLoanDashboard = async (req, res, next) => {
+    try {
+        await applyOverdueFinesAndCibil({ customerId: req.user._id });
+
+        const [customerDoc, loans, allInstallments, loanRequests] = await Promise.all([
+            Customer.findById(req.user._id).select('-password'),
+            Loan.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean(),
+            Installment.find({ customer: req.user._id }).sort({ dueDate: 1 }).lean(),
+            LoanRequest.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean()
+        ]);
+
+        const installmentsByLoan = new Map();
+        for (const inst of allInstallments) {
+            const key = inst.loan.toString();
+            if (!installmentsByLoan.has(key)) installmentsByLoan.set(key, []);
+            installmentsByLoan.get(key).push(inst);
+        }
+
+        const loansData = loans.map((loan) => ({
+            loan,
+            installments: installmentsByLoan.get(loan._id.toString()) || []
+        }));
+
+        res.json({
+            profile: customerDoc ? { ...customerDoc._doc, role: 'CUSTOMER' } : null,
+            loansData,
+            loanRequests
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 // @desc    Get customer's own loans
 // @route   GET /api/loans/myloans
 // @access  Private/Customer
 const getMyLoans = async (req, res, next) => {
     try {
         await applyOverdueFinesAndCibil({ customerId: req.user._id });
-        const loans = await Loan.find({ customer: req.user._id }).sort({ createdAt: -1 });
+        const loans = await Loan.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean();
         res.json(loans);
     } catch (error) {
         next(error);
@@ -201,7 +238,7 @@ const getMyLoans = async (req, res, next) => {
 const getLoanDetails = async (req, res, next) => {
     try {
         await applyOverdueFinesAndCibil({ loanId: req.params.id });
-        const loan = await Loan.findById(req.params.id).populate('customer', 'name customerId');
+        const loan = await Loan.findById(req.params.id).populate('customer', 'name customerId').lean();
         if (!loan) {
             res.status(404);
             return next(new Error('Loan not found'));
@@ -213,7 +250,7 @@ const getLoanDetails = async (req, res, next) => {
             return next(new Error('Not authorized to view this loan'));
         }
 
-        const installments = await Installment.find({ loan: loan._id }).sort({ dueDate: 1 });
+        const installments = await Installment.find({ loan: loan._id }).sort({ dueDate: 1 }).lean();
 
         res.json({ loan, installments });
     } catch (error) {
@@ -226,7 +263,7 @@ const getLoanDetails = async (req, res, next) => {
 // @access  Private/Customer
 const getMyLoanRequests = async (req, res, next) => {
     try {
-        const requests = await LoanRequest.find({ customer: req.user._id }).sort({ createdAt: -1 });
+        const requests = await LoanRequest.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean();
         res.json(requests);
     } catch (error) {
         next(error);
@@ -391,6 +428,7 @@ module.exports = {
     getLoanRequests,
     rejectLoanRequest,
     approveLoan,
+    getMyLoanDashboard,
     getMyLoans,
     getLoanDetails,
     getMyLoanRequests,

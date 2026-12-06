@@ -157,8 +157,8 @@ const runOverdueCheck = async (scope = {}) => {
         await customer.save();
     }
 
-    for (const installment of updatedInstallments) {
-        await installment.save();
+    if (updatedInstallments.length > 0) {
+        await Promise.all(updatedInstallments.map((installment) => installment.save()));
     }
 
     return updatedInstallments.length;

@@ -9,5 +9,9 @@ const loanRequestSchema = new mongoose.Schema({
     cancellationRequested: { type: Boolean, default: false }
 }, { timestamps: true });
 
+loanRequestSchema.index({ status: 1, createdAt: -1 });
+loanRequestSchema.index({ customer: 1, createdAt: -1 });
+loanRequestSchema.index({ customer: 1, status: 1 });
+
 const LoanRequest = mongoose.model('LoanRequest', loanRequestSchema);
 module.exports = LoanRequest;

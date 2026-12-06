@@ -1,5 +1,6 @@
 const Customer = require('../models/Customer');
 const Loan = require('../models/Loan');
+const Installment = require('../models/Installment');
 const bcrypt = require('bcryptjs');
 const { applyOverdueFinesAndCibil } = require('./installmentController');
 
@@ -52,7 +53,8 @@ const getAllCustomers = async (req, res, next) => {
                 .select('name customerId photoUrl status cibilScore createdAt')
                 .sort({ createdAt: -1 })
                 .skip((safePage - 1) * limitNum)
-                .limit(limitNum);
+                .limit(limitNum)
+                .lean();
 
             return res.json({
                 customers,
@@ -70,21 +72,35 @@ const getAllCustomers = async (req, res, next) => {
     }
 };
 
-// @desc    Get single customer profile (including loans)
+// @desc    Get single customer profile (including loans & grouped installments in 1 round-trip)
 // @route   GET /api/customers/:id
 // @access  Private/Admin
 const getCustomerById = async (req, res, next) => {
     try {
         await applyOverdueFinesAndCibil({ customerId: req.params.id });
-        const customer = await Customer.findById(req.params.id).select('-password');
+        const [customer, loans, allInstallments] = await Promise.all([
+            Customer.findById(req.params.id).select('-password'),
+            Loan.find({ customer: req.params.id }).sort({ createdAt: -1 }).lean(),
+            Installment.find({ customer: req.params.id }).sort({ dueDate: 1 }).lean()
+        ]);
         if (!customer) {
             res.status(404);
             return next(new Error('Customer not found'));
         }
 
-        const loans = await Loan.find({ customer: customer._id }).sort({ createdAt: -1 });
-        
-        res.json({ customer, loans });
+        const installmentsByLoan = new Map();
+        for (const inst of allInstallments) {
+            const key = inst.loan.toString();
+            if (!installmentsByLoan.has(key)) installmentsByLoan.set(key, []);
+            installmentsByLoan.get(key).push(inst);
+        }
+
+        const loansData = loans.map((loan) => ({
+            loan,
+            installments: installmentsByLoan.get(loan._id.toString()) || []
+        }));
+
+        res.json({ customer, loans, loansData });
     } catch (error) {
         next(error);
     }

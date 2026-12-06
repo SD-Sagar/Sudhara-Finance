@@ -1,15 +1,16 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import LandingPage from './pages/LandingPage';
-import CustomerLogin from './pages/customer/CustomerLogin';
-import CustomerRegister from './pages/customer/CustomerRegister';
-import CustomerDashboard from './pages/customer/CustomerDashboard';
-import AdminLogin from './pages/admin/AdminLogin';
-import AdminDashboard from './pages/admin/AdminDashboard';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
-import Terms from './pages/Terms';
+
+const LandingPage = lazy(() => import('./pages/LandingPage'));
+const CustomerLogin = lazy(() => import('./pages/customer/CustomerLogin'));
+const CustomerRegister = lazy(() => import('./pages/customer/CustomerRegister'));
+const CustomerDashboard = lazy(() => import('./pages/customer/CustomerDashboard'));
+const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const Terms = lazy(() => import('./pages/Terms'));
 
 const ProtectedRoute = ({ children, allowedRole }) => {
   const { userInfo } = useSelector((state) => state.auth);
@@ -68,33 +69,35 @@ const App = () => {
         <div className={`min-h-screen flex flex-col bg-[#fbf8eb] transition-opacity duration-1000 ${!serverReady ? 'opacity-0' : 'opacity-100'}`}>
         <Navbar />
         <main className="flex-grow container mx-auto px-4 py-8">
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/terms" element={<Terms />} />
-            
-            {/* Customer Routes */}
-            <Route path="/customer/login" element={<CustomerLogin />} />
-            <Route path="/customer/register" element={<CustomerRegister />} />
-            <Route 
-              path="/customer/dashboard/*" 
-              element={
-                <ProtectedRoute allowedRole="CUSTOMER">
-                  <CustomerDashboard />
-                </ProtectedRoute>
-              } 
-            />
+          <Suspense fallback={<div className="text-center p-12 text-[#bc7b1f] font-semibold">Loading...</div>}>
+            <Routes>
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/terms" element={<Terms />} />
+              
+              {/* Customer Routes */}
+              <Route path="/customer/login" element={<CustomerLogin />} />
+              <Route path="/customer/register" element={<CustomerRegister />} />
+              <Route 
+                path="/customer/dashboard/*" 
+                element={
+                  <ProtectedRoute allowedRole="CUSTOMER">
+                    <CustomerDashboard />
+                  </ProtectedRoute>
+                } 
+              />
 
-            {/* Admin Routes */}
-            <Route path="/admin/login" element={<AdminLogin />} />
-            <Route 
-              path="/admin/dashboard/*" 
-              element={
-                <ProtectedRoute allowedRole="ADMIN">
-                  <AdminDashboard />
-                </ProtectedRoute>
-              } 
-            />
-          </Routes>
+              {/* Admin Routes */}
+              <Route path="/admin/login" element={<AdminLogin />} />
+              <Route 
+                path="/admin/dashboard/*" 
+                element={
+                  <ProtectedRoute allowedRole="ADMIN">
+                    <AdminDashboard />
+                  </ProtectedRoute>
+                } 
+              />
+            </Routes>
+          </Suspense>
         </main>
         <Footer />
       </div>

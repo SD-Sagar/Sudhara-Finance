@@ -14,5 +14,8 @@ const loanSchema = new mongoose.Schema({
     loanReceivedDate: { type: Date, default: null }
 }, { timestamps: true });
 
+loanSchema.index({ customer: 1, createdAt: -1 });
+loanSchema.index({ customer: 1, status: 1 });
+
 const Loan = mongoose.model('Loan', loanSchema);
 module.exports = Loan;

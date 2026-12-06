@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 
 const AdminDashboard = () => {
   const { t } = useLanguage();
@@ -20,6 +18,7 @@ const AdminDashboard = () => {
 
   // Modals / Selected Items
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [profileLoading, setProfileLoading] = useState(false);
   const [expandedLoans, setExpandedLoans] = useState({});
   const toggleLoan = (loanId) => setExpandedLoans(prev => ({...prev, [loanId]: !prev[loanId]}));
   const [selectedLoanRequest, setSelectedLoanRequest] = useState(null);
@@ -425,21 +424,28 @@ const AdminDashboard = () => {
   };
 
   // Actions - Customers & Payments
-  const viewCustomerProfile = async (id) => {
+  const viewCustomerProfile = async (id, previewCustomer = null) => {
+    setProfileLoading(true);
+    if (previewCustomer) {
+      setSelectedCustomer({ ...previewCustomer, loansData: [], _loadingDetails: true });
+    }
     try {
       const { data } = await api.get(`/api/customers/${id}`);
-      
-      // also fetch installments for each loan
-      const loansWithInstallments = await Promise.all(
-        data.loans.map(async (loan) => {
-          const res = await api.get(`/api/loans/${loan._id}`);
-          return res.data;
-        })
-      );
-      
-      setSelectedCustomer({ ...data.customer, loansData: loansWithInstallments });
+      const loansWithInstallments = data.loansData
+        ? data.loansData
+        : await Promise.all(
+            (data.loans || []).map(async (loan) => {
+              const res = await api.get(`/api/loans/${loan._id}`);
+              return res.data;
+            })
+          );
+
+      setSelectedCustomer({ ...data.customer, loansData: loansWithInstallments, _loadingDetails: false });
     } catch (err) {
       alert('Failed to load customer profile');
+      if (previewCustomer) setSelectedCustomer(null);
+    } finally {
+      setProfileLoading(false);
     }
   };
 
@@ -681,6 +687,10 @@ const AdminDashboard = () => {
   };
 
   const handleDownloadLoanPDF = async (loanData, customer) => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable')
+    ]);
     const doc = new jsPDF();
     const logoData = await getLogoBase64();
     if (logoData) {
@@ -757,6 +767,7 @@ const AdminDashboard = () => {
   };
 
   const handleDownloadReceipt = async (installment, loanData, customer) => {
+    const { default: jsPDF } = await import('jspdf');
     const doc = new jsPDF();
     const logoData = await getLogoBase64();
     if (logoData) {
@@ -1089,7 +1100,7 @@ const AdminDashboard = () => {
                   <div 
                     key={c._id} 
                     className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-emerald-200 transition cursor-pointer flex flex-col items-center text-center" 
-                    onClick={() => viewCustomerProfile(c._id)}
+                    onClick={() => viewCustomerProfile(c._id, c)}
                   >
                     <img 
                       src={c.photoUrl || 'https://via.placeholder.com/150'} 
@@ -1314,7 +1325,13 @@ const AdminDashboard = () => {
           </div>
 
           <h3 className="text-xl font-bold mb-4">{t('loan_history')}</h3>
-          {selectedCustomer.loansData?.length === 0 && <p className="text-[#d79e27]">{t('no_loan_history')}</p>}
+          {(profileLoading || selectedCustomer._loadingDetails) && selectedCustomer.loansData?.length === 0 ? (
+            <div className="bg-white p-6 rounded-xl border border-gray-100 text-[#bc7b1f] font-medium">
+              Loading customer details &amp; loan history...
+            </div>
+          ) : selectedCustomer.loansData?.length === 0 ? (
+            <p className="text-[#d79e27]">{t('no_loan_history')}</p>
+          ) : null}
           
           <div className="space-y-6">
             {selectedCustomer.loansData?.map(data => {

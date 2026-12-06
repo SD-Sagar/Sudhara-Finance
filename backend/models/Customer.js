@@ -62,5 +62,10 @@ customerSchema.plugin(mongooseFieldEncryption, {
     secret: process.env.ENCRYPTION_KEY || 'sudhara_secret_encryption_key_change_in_prod'
 });
 
+customerSchema.index({ createdAt: -1 });
+customerSchema.index({ name: 1 });
+customerSchema.index({ aadhaarHash: 1 });
+customerSchema.index({ panHash: 1 });
+
 const Customer = mongoose.model('Customer', customerSchema);
 module.exports = Customer;

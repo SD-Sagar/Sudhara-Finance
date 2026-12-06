@@ -16,5 +16,11 @@ const installmentSchema = new mongoose.Schema({
     verifiedBy: { type: String } // Admin who verified (e.g. 'admin')
 }, { timestamps: true });
 
+// Compound indexes for fast loan schedules, customer queries, and overdue sweeps
+installmentSchema.index({ loan: 1, dueDate: 1 });
+installmentSchema.index({ customer: 1, loan: 1, dueDate: 1 });
+installmentSchema.index({ status: 1, dueDate: 1 });
+installmentSchema.index({ customer: 1, status: 1, dueDate: 1 });
+
 const Installment = mongoose.model('Installment', installmentSchema);
 module.exports = Installment;
