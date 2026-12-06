@@ -60,7 +60,7 @@ const requestLoan = async (req, res, next) => {
 // @access  Private/Admin
 const getLoanRequests = async (req, res, next) => {
     try {
-        const requests = await LoanRequest.find({ status: 'PENDING' }).populate('customer', 'name customerId email').sort({ createdAt: -1 });
+        const requests = await LoanRequest.find({ status: 'PENDING' }).populate('customer', '-password').sort({ createdAt: -1 });
         res.json(requests);
     } catch (error) {
         next(error);
@@ -72,7 +72,7 @@ const getLoanRequests = async (req, res, next) => {
 // @access  Private/Admin
 const rejectLoanRequest = async (req, res, next) => {
     try {
-        const loanRequest = await LoanRequest.findById(req.params.id).populate('customer', 'name customerId email phone');
+        const loanRequest = await LoanRequest.findById(req.params.id).populate('customer', '-password');
         if (!loanRequest) {
             res.status(404);
             return next(new Error('Loan request not found'));
