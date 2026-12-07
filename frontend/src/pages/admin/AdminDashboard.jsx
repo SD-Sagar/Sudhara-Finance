@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { generateCustomerFormPDF } from '../../utils/customerFormPdf';
-import { parseFilledCustomerForm } from '../../utils/formOcrParser';
 import DocumentScannerModal from '../../components/DocumentScannerModal';
+import FormScanModal from '../../components/FormScanModal';
 import { Camera, ScanLine } from 'lucide-react';
 
 const AdminDashboard = () => {
@@ -17,28 +17,7 @@ const AdminDashboard = () => {
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [adminScannerField, setAdminScannerField] = useState(null);
-  const [ocrLoading, setOcrLoading] = useState(false);
-
-  const handleScanFilledForm = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setOcrLoading(true);
-    try {
-      const extracted = await parseFilledCustomerForm(file);
-      const keys = Object.keys(extracted);
-      if (keys.length === 0) {
-        alert('Could not detect any readable fields. Please ensure the form image is clear and well-lit.');
-      } else {
-        setAddCustomerData((prev) => ({ ...prev, ...extracted }));
-        alert(`Auto-filled ${keys.length} field(s) from the scanned form. Please review the details and upload/capture the 4 photos.`);
-      }
-    } catch {
-      alert('Failed to scan the form. Please try again with a clearer image.');
-    } finally {
-      setOcrLoading(false);
-    }
-  };
+  const [showFormScanModal, setShowFormScanModal] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -1803,17 +1782,14 @@ const AdminDashboard = () => {
             <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
               <h2 className="text-xl font-bold">{t('register_new_customer')}</h2>
               <div className="flex flex-wrap items-center gap-2">
-                <label className={`inline-flex items-center gap-1.5 text-sm text-white bg-[#bc7b1f] border-2 border-[#bc7b1f] px-4 py-2 rounded-lg hover:bg-[#965a1a] transition font-semibold cursor-pointer ${ocrLoading ? 'opacity-60 pointer-events-none' : ''}`}>
+                <button
+                  type="button"
+                  onClick={() => setShowFormScanModal(true)}
+                  className="inline-flex items-center gap-1.5 text-sm text-white bg-[#bc7b1f] border-2 border-[#bc7b1f] px-4 py-2 rounded-lg hover:bg-[#965a1a] transition font-semibold cursor-pointer"
+                >
                   <ScanLine className="w-4 h-4" />
-                  {ocrLoading ? 'Scanning Form...' : 'Scan Filled Form (Auto-Fill)'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleScanFilledForm}
-                    disabled={ocrLoading}
-                    className="hidden"
-                  />
-                </label>
+                  Scan Filled Form (Auto-Fill)
+                </button>
                 <button
                   type="button"
                   onClick={() => generateCustomerFormPDF(null, getLogoBase64)}
@@ -1823,6 +1799,9 @@ const AdminDashboard = () => {
                 </button>
               </div>
             </div>
+            <p className="text-xs text-[#965a1a] bg-[#fbf8eb] border border-[#e8d5a7] rounded-lg px-3 py-2 mb-4">
+              Tip: Click <strong>Scan Filled Form</strong> to open Camera or Upload Photo (frame <strong>Full Name → Permanent Address</strong>). Only readable fields will auto-fill; unreadable fields stay blank and pictures are uploaded manually below.
+            </p>
             <form onSubmit={handleAddCustomerSubmit} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -1916,6 +1895,16 @@ const AdminDashboard = () => {
                   }
                 }}
               />
+
+              {showFormScanModal && (
+                <FormScanModal
+                  isOpen={showFormScanModal}
+                  onClose={() => setShowFormScanModal(false)}
+                  onApplyFields={(extracted) => {
+                    setAddCustomerData((prev) => ({ ...prev, ...extracted }));
+                  }}
+                />
+              )}
 
               <button type="submit" disabled={loading} className="mt-4 bg-[#bc7b1f] text-white px-4 py-2 rounded hover:bg-emerald-700">
                 {loading ? t('submitting') : t('register_new_customer')}

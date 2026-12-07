@@ -60,6 +60,11 @@ export const generateCustomerFormPDF = async (customer = null, getLogoBase64) =>
     : '____ / ____ / ________';
   doc.text(`Customer ID: ${customer?.customerId || '__________________'}`, margin, 37);
   doc.text(`Date: ${formDate}`, pageWidth - margin - 45, 37);
+  if (!customer) {
+    doc.setFontSize(7.5);
+    doc.setTextColor(130, 95, 45);
+    doc.text('Tip: Write in CAPITAL LETTERS with dark pen. Capture from Full Name to Permanent Address for Auto-Fill.', margin, 41.5);
+  }
 
   // 3. Passport Photo Box (Top Right below header)
   const photoBoxX = pageWidth - margin - 36;
@@ -93,15 +98,23 @@ export const generateCustomerFormPDF = async (customer = null, getLogoBase64) =>
   }
 
   // 4. Customer Details Section (Left of Photo Box for top rows, then full width)
+  const isBlank = !customer;
   const drawField = (label, value, x, y, width) => {
-    doc.setFontSize(8);
+    doc.setFontSize(8.5);
     doc.setFont(undefined, 'bold');
     doc.setTextColor(103, 60, 28);
     doc.text(label, x, y);
 
-    doc.setDrawColor(200, 180, 150);
-    doc.setLineWidth(0.3);
-    doc.rect(x, y + 1.5, width, 7.5);
+    if (isBlank) {
+      // Open underline style prevents closed box borders from interfering with OCR
+      doc.setDrawColor(190, 175, 150);
+      doc.setLineWidth(0.35);
+      doc.line(x, y + 9, x + width, y + 9);
+    } else {
+      doc.setDrawColor(200, 180, 150);
+      doc.setLineWidth(0.3);
+      doc.rect(x, y + 1.5, width, 7.5);
+    }
 
     doc.setFontSize(9.5);
     doc.setFont(undefined, 'normal');
@@ -111,46 +124,61 @@ export const generateCustomerFormPDF = async (customer = null, getLogoBase64) =>
     }
   };
 
-  let y = 45;
+  let y = 46;
   const leftColW = pageWidth - margin * 2 - photoBoxW - 6; // ~140mm
 
   drawField('Full Name *', customer?.name || '', margin, y, leftColW);
-  y += 14;
+  y += 14.5;
   drawField('Email Address', customer?.email || '', margin, y, leftColW);
-  y += 14;
-  drawField('Marital Status *', customer?.maritalStatus || '', margin, y, leftColW);
+  y += 14.5;
+  drawField(
+    isBlank ? 'Marital Status * (Married / Unmarried)' : 'Marital Status *',
+    customer?.maritalStatus || '',
+    margin,
+    y,
+    leftColW
+  );
   y += 16;
 
   // Full-width 2-column grid
-  const halfW = (pageWidth - margin * 2 - 6) / 2;
-  const col2X = margin + halfW + 6;
+  const halfW = (pageWidth - margin * 2 - 8) / 2;
+  const col2X = margin + halfW + 8;
 
   drawField('Mobile Number *', customer?.mobileNumber || '', margin, y, halfW);
   drawField('WhatsApp Number *', customer?.whatsappNumber || '', col2X, y, halfW);
-  y += 14;
+  y += 14.5;
 
   drawField('Aadhaar Number *', customer?.aadhaar || '', margin, y, halfW);
   drawField('PAN Number *', customer?.pan ? customer.pan.toUpperCase() : '', col2X, y, halfW);
-  y += 14;
+  y += 14.5;
 
   drawField('Voter ID (Optional)', customer?.voterId || '', margin, y, halfW);
-  drawField(
-    'Account Status / CIBIL',
-    customer ? `${customer.status || 'ACTIVE'}  |  CIBIL: ${customer.cibilScore ?? 600}` : '',
-    col2X,
-    y,
-    halfW
-  );
-  y += 14;
+  if (!isBlank) {
+    drawField(
+      'Account Status / CIBIL',
+      `${customer.status || 'ACTIVE'}  |  CIBIL: ${customer.cibilScore ?? 600}`,
+      col2X,
+      y,
+      halfW
+    );
+  }
+  y += 14.5;
 
   // Permanent Address (Multi-line box)
-  doc.setFontSize(8);
+  doc.setFontSize(8.5);
   doc.setFont(undefined, 'bold');
   doc.setTextColor(103, 60, 28);
   doc.text('Permanent Address *', margin, y);
-  doc.setDrawColor(200, 180, 150);
-  doc.setLineWidth(0.3);
-  doc.rect(margin, y + 1.5, pageWidth - margin * 2, 16);
+  if (isBlank) {
+    doc.setDrawColor(190, 175, 150);
+    doc.setLineWidth(0.35);
+    doc.line(margin, y + 8.5, pageWidth - margin, y + 8.5);
+    doc.line(margin, y + 16, pageWidth - margin, y + 16);
+  } else {
+    doc.setDrawColor(200, 180, 150);
+    doc.setLineWidth(0.3);
+    doc.rect(margin, y + 1.5, pageWidth - margin * 2, 16);
+  }
   if (customer?.permanentAddress) {
     doc.setFontSize(9.5);
     doc.setFont(undefined, 'normal');
@@ -158,7 +186,7 @@ export const generateCustomerFormPDF = async (customer = null, getLogoBase64) =>
     const addrLines = doc.splitTextToSize(customer.permanentAddress, pageWidth - margin * 2 - 5);
     doc.text(addrLines.slice(0, 2), margin + 2.5, y + 7);
   }
-  y += 24;
+  y += 23;
 
   // 5. Remaining 3 Document Picture Fields (Always Empty for Manual Attachment)
   doc.setFontSize(9.5);
