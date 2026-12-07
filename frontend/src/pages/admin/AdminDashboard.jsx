@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { generateCustomerFormPDF } from '../../utils/customerFormPdf';
 
 const AdminDashboard = () => {
   const { t } = useLanguage();
@@ -1207,13 +1208,20 @@ const AdminDashboard = () => {
                         {t('account_status')}: {selectedCustomer.status}
                       </span>
                     </div>
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       {selectedCustomer.status === 'ACTIVE' ? (
                         <button onClick={() => handleToggleCustomerStatus(selectedCustomer._id, selectedCustomer.status)} className="text-red-600 border-2 border-red-200 bg-red-50 px-4 py-2 rounded-lg hover:bg-red-100 transition font-medium">{t('deactivate')}</button>
                       ) : (
                         <button onClick={() => handleToggleCustomerStatus(selectedCustomer._id, selectedCustomer.status)} className="text-green-600 border-2 border-green-200 bg-green-50 px-4 py-2 rounded-lg hover:bg-green-100 transition font-medium">{t('activate')}</button>
                       )}
-                      <button onClick={() => handleResetPassword(selectedCustomer._id)} className="ml-3 text-[#7b481c] border-2 border-[#d79e27] bg-[#fbf8eb] px-4 py-2 rounded-lg hover:bg-[#f5eecc] transition font-medium">Reset Password</button>
+                      <button onClick={() => handleResetPassword(selectedCustomer._id)} className="text-[#7b481c] border-2 border-[#d79e27] bg-[#fbf8eb] px-4 py-2 rounded-lg hover:bg-[#f5eecc] transition font-medium">Reset Password</button>
+                      <button
+                        type="button"
+                        onClick={() => generateCustomerFormPDF(selectedCustomer, getLogoBase64)}
+                        className="text-white bg-[#bc7b1f] border-2 border-[#bc7b1f] px-4 py-2 rounded-lg hover:bg-[#965a1a] transition font-medium"
+                      >
+                        Download Form PDF
+                      </button>
                     </div>
                   </div>
 
@@ -1766,7 +1774,16 @@ const AdminDashboard = () => {
         {/* ADD CUSTOMER TAB */}
         {activeTab === 'add-customer' && (
           <div className="bg-white p-6 rounded shadow border max-w-4xl">
-            <h2 className="text-xl font-bold mb-6">{t('register_new_customer')}</h2>
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+              <h2 className="text-xl font-bold">{t('register_new_customer')}</h2>
+              <button
+                type="button"
+                onClick={() => generateCustomerFormPDF(null, getLogoBase64)}
+                className="text-sm text-[#7b481c] border-2 border-[#d79e27] bg-[#fbf8eb] px-4 py-2 rounded-lg hover:bg-[#f5eecc] transition font-semibold"
+              >
+                Download Blank Form (PDF)
+              </button>
+            </div>
             <form onSubmit={handleAddCustomerSubmit} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>

@@ -114,11 +114,6 @@ const CustomerDashboard = () => {
     if (fineAmount > 0) {
       doc.text(`Late Fine Paid: Rs. ${fineAmount}`, 14, yPos);
       yPos += 10;
-    } else if (installment.overdueWaived) {
-      doc.setFontSize(12);
-      doc.text(`Late Fine: Rs. 0 (Overdue Cancelled / Waived)`, 14, yPos);
-      doc.setFontSize(14);
-      yPos += 10;
     }
     doc.setFont(undefined, 'bold');
     doc.text(`Total Paid: Rs. ${totalPaid}`, 14, yPos);
@@ -388,11 +383,6 @@ const CustomerDashboard = () => {
                               }`}>
                                 {inst.status}
                               </span>
-                              {inst.overdueWaived && (
-                                <span className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-blue-700 border border-blue-200 font-medium">
-                                  Overdue Waived
-                                </span>
-                              )}
                             </div>
                           </td>
                           <td className="px-4 py-3 text-sm">
