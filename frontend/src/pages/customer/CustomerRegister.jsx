@@ -4,6 +4,8 @@ import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
 import TermsContentEn from '../../components/TermsContentEn';
 import TermsContentBn from '../../components/TermsContentBn';
+import DocumentScannerModal from '../../components/DocumentScannerModal';
+import { Camera } from 'lucide-react';
 
 const CustomerRegister = () => {
   const { t, language } = useLanguage();
@@ -26,6 +28,7 @@ const CustomerRegister = () => {
   });
   const [status, setStatus] = useState({ type: '', message: '' });
   const [loading, setLoading] = useState(false);
+  const [scannerField, setScannerField] = useState(null); // { name, label } | null
 
   // Terms and Conditions State
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -158,56 +161,54 @@ const CustomerRegister = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-6 mt-6">
-
-            <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-              <label className="cursor-pointer block">
-                <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('passport_photo')}*</span>
-                <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                </div>
-                <input type="file" name="photo" onChange={handleFileChange} accept=".jpg,.jpeg,.png" required className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                <span className="text-sm font-medium text-[#bc7b1f]">{files.photo ? files.photo.name : 'Click to Upload'}</span>
-              </label>
-            </div>
-
-            <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-              <label className="cursor-pointer block">
-                <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('aadhaar_document')}*</span>
-                <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                </div>
-                <input type="file" name="aadhaarDoc" onChange={handleFileChange} accept=".jpg,.jpeg,.png" required className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                <span className="text-sm font-medium text-[#bc7b1f]">{files.aadhaarDoc ? files.aadhaarDoc.name : 'Click to Upload'}</span>
-              </label>
-            </div>
-
-            <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-              <label className="cursor-pointer block">
-                <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('pan_document')}*</span>
-                <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                </div>
-                <input type="file" name="panDoc" onChange={handleFileChange} accept=".jpg,.jpeg,.png" required className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                <span className="text-sm font-medium text-[#bc7b1f]">{files.panDoc ? files.panDoc.name : 'Click to Upload'}</span>
-              </label>
-            </div>
-
-            <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-              <label className="cursor-pointer block">
-                <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('voter_document')}</span>
-                <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                </div>
-                <input type="file" name="voterIdDoc" onChange={handleFileChange} accept=".jpg,.jpeg,.png" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                <span className="text-sm font-medium text-[#bc7b1f]">{files.voterIdDoc ? files.voterIdDoc.name : 'Click to Upload'}</span>
-              </label>
-            </div>
-
+            {[
+              { name: 'photo', label: `${t('passport_photo')}*`, required: true },
+              { name: 'aadhaarDoc', label: `${t('aadhaar_document')}*`, required: true },
+              { name: 'panDoc', label: `${t('pan_document')}*`, required: true },
+              { name: 'voterIdDoc', label: t('voter_document'), required: false }
+            ].map((docField) => (
+              <div key={docField.name} className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition flex flex-col justify-between gap-3">
+                <label className="cursor-pointer block relative">
+                  <span className="block text-sm font-bold text-[#965a1a] mb-1">{docField.label}</span>
+                  <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
+                  <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+                  </div>
+                  <input
+                    type="file"
+                    name={docField.name}
+                    onChange={handleFileChange}
+                    accept=".jpg,.jpeg,.png"
+                    required={docField.required && !files[docField.name]}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  />
+                  <span className="text-sm font-medium text-[#bc7b1f] break-all">
+                    {files[docField.name] ? files[docField.name].name : 'Click to Upload'}
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setScannerField({ name: docField.name, label: docField.label.replace('*', '') })}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#d79e27] bg-white text-[#7b481c] text-xs font-semibold hover:bg-[#f5eecc] transition"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Capture with Camera
+                </button>
+              </div>
+            ))}
           </div>
+
+          <DocumentScannerModal
+            isOpen={!!scannerField}
+            fieldName={scannerField?.name}
+            fieldLabel={scannerField?.label}
+            onClose={() => setScannerField(null)}
+            onCapture={(capturedFile) => {
+              if (scannerField?.name) {
+                setFiles((prev) => ({ ...prev, [scannerField.name]: capturedFile }));
+              }
+            }}
+          />
 
           <button
             type="button"

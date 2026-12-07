@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { generateCustomerFormPDF } from '../../utils/customerFormPdf';
+import { parseFilledCustomerForm } from '../../utils/formOcrParser';
+import DocumentScannerModal from '../../components/DocumentScannerModal';
+import { Camera, ScanLine } from 'lucide-react';
 
 const AdminDashboard = () => {
   const { t } = useLanguage();
@@ -13,6 +16,29 @@ const AdminDashboard = () => {
   const [customers, setCustomers] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [adminScannerField, setAdminScannerField] = useState(null);
+  const [ocrLoading, setOcrLoading] = useState(false);
+
+  const handleScanFilledForm = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setOcrLoading(true);
+    try {
+      const extracted = await parseFilledCustomerForm(file);
+      const keys = Object.keys(extracted);
+      if (keys.length === 0) {
+        alert('Could not detect any readable fields. Please ensure the form image is clear and well-lit.');
+      } else {
+        setAddCustomerData((prev) => ({ ...prev, ...extracted }));
+        alert(`Auto-filled ${keys.length} field(s) from the scanned form. Please review the details and upload/capture the 4 photos.`);
+      }
+    } catch {
+      alert('Failed to scan the form. Please try again with a clearer image.');
+    } finally {
+      setOcrLoading(false);
+    }
+  };
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -1776,13 +1802,26 @@ const AdminDashboard = () => {
           <div className="bg-white p-6 rounded shadow border max-w-4xl">
             <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
               <h2 className="text-xl font-bold">{t('register_new_customer')}</h2>
-              <button
-                type="button"
-                onClick={() => generateCustomerFormPDF(null, getLogoBase64)}
-                className="text-sm text-[#7b481c] border-2 border-[#d79e27] bg-[#fbf8eb] px-4 py-2 rounded-lg hover:bg-[#f5eecc] transition font-semibold"
-              >
-                Download Blank Form (PDF)
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className={`inline-flex items-center gap-1.5 text-sm text-white bg-[#bc7b1f] border-2 border-[#bc7b1f] px-4 py-2 rounded-lg hover:bg-[#965a1a] transition font-semibold cursor-pointer ${ocrLoading ? 'opacity-60 pointer-events-none' : ''}`}>
+                  <ScanLine className="w-4 h-4" />
+                  {ocrLoading ? 'Scanning Form...' : 'Scan Filled Form (Auto-Fill)'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleScanFilledForm}
+                    disabled={ocrLoading}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => generateCustomerFormPDF(null, getLogoBase64)}
+                  className="text-sm text-[#7b481c] border-2 border-[#d79e27] bg-[#fbf8eb] px-4 py-2 rounded-lg hover:bg-[#f5eecc] transition font-semibold"
+                >
+                  Download Blank Form (PDF)
+                </button>
+              </div>
             </div>
             <form onSubmit={handleAddCustomerSubmit} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1836,54 +1875,47 @@ const AdminDashboard = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-t pt-6 mt-6">
-                <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-                  <label className="cursor-pointer block">
-                    <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('passport_photo')} (Optional)</span>
-                    <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                    <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                    </div>
-                    <input type="file" name="photo" onChange={handleAddCustomerFileChange} accept=".jpg,.jpeg,.png" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                    <span className="text-sm font-medium text-[#bc7b1f]">{addCustomerFiles.photo ? addCustomerFiles.photo.name : 'Click to Upload'}</span>
-                  </label>
-                </div>
-
-                <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-                  <label className="cursor-pointer block">
-                    <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('aadhaar_document')} (Optional)</span>
-                    <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                    <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-                    </div>
-                    <input type="file" name="aadhaarDoc" onChange={handleAddCustomerFileChange} accept=".jpg,.jpeg,.png" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                    <span className="text-sm font-medium text-[#bc7b1f]">{addCustomerFiles.aadhaarDoc ? addCustomerFiles.aadhaarDoc.name : 'Click to Upload'}</span>
-                  </label>
-                </div>
-
-                <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-                  <label className="cursor-pointer block">
-                    <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('pan_document')} (Optional)</span>
-                    <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                    <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-                    </div>
-                    <input type="file" name="panDoc" onChange={handleAddCustomerFileChange} accept=".jpg,.jpeg,.png" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                    <span className="text-sm font-medium text-[#bc7b1f]">{addCustomerFiles.panDoc ? addCustomerFiles.panDoc.name : 'Click to Upload'}</span>
-                  </label>
-                </div>
-
-                <div className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition relative">
-                  <label className="cursor-pointer block">
-                    <span className="block text-sm font-bold text-[#965a1a] mb-1">{t('voter_document')} (Optional)</span>
-                    <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
-                    <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-                    </div>
-                    <input type="file" name="voterIdDoc" onChange={handleAddCustomerFileChange} accept=".jpg,.jpeg,.png" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                    <span className="text-sm font-medium text-[#bc7b1f]">{addCustomerFiles.voterIdDoc ? addCustomerFiles.voterIdDoc.name : 'Click to Upload'}</span>
-                  </label>
-                </div>
+                {[
+                  { name: 'photo', label: `${t('passport_photo')} (Optional)` },
+                  { name: 'aadhaarDoc', label: `${t('aadhaar_document')} (Optional)` },
+                  { name: 'panDoc', label: `${t('pan_document')} (Optional)` },
+                  { name: 'voterIdDoc', label: `${t('voter_document')} (Optional)` }
+                ].map((docField) => (
+                  <div key={docField.name} className="border-2 border-dashed border-[#d79e27] p-4 rounded-lg text-center hover:bg-[#fbf8eb] transition flex flex-col justify-between gap-3">
+                    <label className="cursor-pointer block relative">
+                      <span className="block text-sm font-bold text-[#965a1a] mb-1">{docField.label}</span>
+                      <span className="block text-xs text-[#d79e27] mb-2">JPG, PNG (Max 150KB)</span>
+                      <div className="bg-[#fbf8eb] text-[#bc7b1f] p-3 rounded mx-auto w-12 h-12 flex items-center justify-center mb-2">
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+                      </div>
+                      <input type="file" name={docField.name} onChange={handleAddCustomerFileChange} accept=".jpg,.jpeg,.png" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                      <span className="text-sm font-medium text-[#bc7b1f] break-all">
+                        {addCustomerFiles[docField.name] ? addCustomerFiles[docField.name].name : 'Click to Upload'}
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setAdminScannerField({ name: docField.name, label: docField.label.replace(' (Optional)', '') })}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#d79e27] bg-white text-[#7b481c] text-xs font-semibold hover:bg-[#f5eecc] transition"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      Capture with Camera
+                    </button>
+                  </div>
+                ))}
               </div>
+
+              <DocumentScannerModal
+                isOpen={!!adminScannerField}
+                fieldName={adminScannerField?.name}
+                fieldLabel={adminScannerField?.label}
+                onClose={() => setAdminScannerField(null)}
+                onCapture={(capturedFile) => {
+                  if (adminScannerField?.name) {
+                    setAddCustomerFiles((prev) => ({ ...prev, [adminScannerField.name]: capturedFile }));
+                  }
+                }}
+              />
 
               <button type="submit" disabled={loading} className="mt-4 bg-[#bc7b1f] text-white px-4 py-2 rounded hover:bg-emerald-700">
                 {loading ? t('submitting') : t('register_new_customer')}

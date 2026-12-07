@@ -1,0 +1,24 @@
+{
+  "name": "Shudhara Women Development Organization",
+  "short_name": "SWDO",
+  "description": "Shudhara Women Development Organization (SWDO) Microfinance & Loan Management Portal",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbf8eb",
+  "theme_color": "#bc7b1f",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/ShudharaIcon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/ShudharaIcon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
