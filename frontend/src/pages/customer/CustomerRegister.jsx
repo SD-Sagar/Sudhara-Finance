@@ -4,6 +4,7 @@ import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
 import TermsContentEn from '../../components/TermsContentEn';
 import TermsContentBn from '../../components/TermsContentBn';
+import TermsImportantNotice from '../../components/TermsImportantNotice';
 import DocumentScannerModal from '../../components/DocumentScannerModal';
 import { Camera } from 'lucide-react';
 
@@ -87,7 +88,7 @@ const CustomerRegister = () => {
       });
       setStatus({
         type: 'success',
-        message: 'Request received. You will receive your password and login credentials through email and WhatsApp within 24 hours.'
+        message: 'Request received. Once approved, you will receive your Customer ID and login credentials via WhatsApp within 24 hours.'
       });
       // Reset form
       setFormData({
@@ -246,6 +247,8 @@ const CustomerRegister = () => {
                 Please read full thing and scroll to the bottom to agree before proceeding.
               </div>             
               {language === "bn" ? <TermsContentBn /> : <TermsContentEn />}
+              <hr className="my-6 border-[#bc7b1f]" />
+              <TermsImportantNotice />
               <p className="font-bold mt-8 pb-4 text-center text-[#bc7b1f]">--- End of Terms ---</p>
             </div>
 

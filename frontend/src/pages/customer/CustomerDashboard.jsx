@@ -1,8 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import QRCode from 'qrcode';
 import { setCredentials } from '../../features/auth/authSlice';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
+import {
+  buildUpiPayUri,
+  DEFAULT_PAYEE_NAME,
+  getEffectiveQrAmount,
+  isValidUpiId,
+} from '../../utils/upi';
 
 const CustomerDashboard = () => {
   const { t } = useLanguage();
@@ -11,9 +18,17 @@ const CustomerDashboard = () => {
   const [loans, setLoans] = useState([]);
   const [loanRequests, setLoanRequests] = useState([]);
   const [customerProfile, setCustomerProfile] = useState(null);
+  const [upiSettings, setUpiSettings] = useState({ upiId: '', payeeName: DEFAULT_PAYEE_NAME });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [showPaymentContact, setShowPaymentContact] = useState(false);
+  const [paymentModal, setPaymentModal] = useState({
+    isOpen: false,
+    installment: null,
+    qrAmount: 0,
+    upiUri: '',
+    qrDataUrl: '',
+    copiedUpi: false,
+  });
   const [showLoanModal, setShowLoanModal] = useState(false);
   const [loanRequestData, setLoanRequestData] = useState({
     requestedAmount: '',
@@ -23,6 +38,8 @@ const CustomerDashboard = () => {
   });
   const [requestStatus, setRequestStatus] = useState('');
   const [activeTab, setActiveTab] = useState('active'); // 'active' or 'pending'
+  const [upiClaimLoadingId, setUpiClaimLoadingId] = useState(null);
+  const [upiNotes, setUpiNotes] = useState({});
 
   const [expandedLoans, setExpandedLoans] = useState({});
 
@@ -138,6 +155,9 @@ const CustomerDashboard = () => {
       }
       setLoans(data.loansData || []);
       setLoanRequests(data.loanRequests || []);
+      if (data.upiSettings) {
+        setUpiSettings(data.upiSettings);
+      }
     } catch (err) {
       setError('Failed to fetch loans');
     } finally {
@@ -165,8 +185,41 @@ const CustomerDashboard = () => {
     }
   };
 
-  const handlePaymentContact = (installmentId) => {
-    setShowPaymentContact(true);
+  const handlePaymentContact = async (inst) => {
+    const qrAmount = getEffectiveQrAmount(inst);
+    const hasValidUpi = isValidUpiId(upiSettings.upiId);
+    const dueDateStr = inst?.dueDate ? new Date(inst.dueDate).toLocaleDateString('en-GB') : '';
+    const upiUri = hasValidUpi
+      ? buildUpiPayUri({
+          upiId: upiSettings.upiId,
+          payeeName: upiSettings.payeeName || DEFAULT_PAYEE_NAME,
+          amount: qrAmount > 0 ? qrAmount : null,
+          noteTitle: `EMI ${customerProfile?.customerId || ''} ${dueDateStr}`,
+        })
+      : '';
+
+    let qrDataUrl = '';
+    if (hasValidUpi && upiUri) {
+      try {
+        qrDataUrl = await QRCode.toDataURL(upiUri, {
+          width: 280,
+          margin: 1.5,
+          color: { dark: '#0f172a', light: '#ffffff' },
+          errorCorrectionLevel: 'M',
+        });
+      } catch {
+        qrDataUrl = '';
+      }
+    }
+
+    setPaymentModal({
+      isOpen: true,
+      installment: inst,
+      qrAmount,
+      upiUri,
+      qrDataUrl,
+      copiedUpi: false,
+    });
   };
 
   const handleCancelRequest = async (requestId) => {
@@ -178,6 +231,52 @@ const CustomerDashboard = () => {
       } catch (err) {
         alert(err.response?.data?.message || 'Error requesting cancellation');
       }
+    }
+  };
+
+  const applyInstallmentUpdateLocally = (updatedInst) => {
+    if (!updatedInst?._id) return;
+    setLoans((prevLoans) =>
+      prevLoans.map((item) => ({
+        ...item,
+        installments: (item.installments || []).map((inst) =>
+          inst._id === updatedInst._id ? { ...inst, ...updatedInst } : inst
+        ),
+      }))
+    );
+    setPaymentModal((prev) =>
+      prev.isOpen && prev.installment?._id === updatedInst._id
+        ? { ...prev, installment: { ...prev.installment, ...updatedInst } }
+        : prev
+    );
+  };
+
+  const handleToggleUpiClaim = async (inst, nextClaimed, overrideNote = undefined) => {
+    if (!inst?._id) return;
+    const noteToSend =
+      overrideNote !== undefined
+        ? overrideNote
+        : upiNotes[inst._id] !== undefined
+          ? upiNotes[inst._id]
+          : inst.customerUpiNote || '';
+
+    setUpiClaimLoadingId(inst._id);
+    try {
+      const { data } = await api.put(`/api/installments/${inst._id}/upi-claimed`, {
+        claimed: nextClaimed,
+        note: nextClaimed ? noteToSend : '',
+      });
+      if (data?.installment) {
+        applyInstallmentUpdateLocally(data.installment);
+        setUpiNotes((prev) => ({
+          ...prev,
+          [inst._id]: data.installment.customerUpiNote || '',
+        }));
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to update UPI payment status');
+    } finally {
+      setUpiClaimLoadingId(null);
     }
   };
 
@@ -387,12 +486,58 @@ const CustomerDashboard = () => {
                           </td>
                           <td className="px-4 py-3 text-sm">
                             {isUnlocked && (
-                              <button 
-                                onClick={() => handlePaymentContact(inst._id)}
-                                className="text-[#bc7b1f] hover:text-[#673c1c] font-medium"
-                              >
-                                {t('pay_contact_admin')}
-                              </button>
+                              <div className="flex flex-col items-start gap-2">
+                                <button
+                                  onClick={() => handlePaymentContact(inst)}
+                                  className="text-[#bc7b1f] hover:text-[#673c1c] font-medium"
+                                >
+                                  {t('pay_contact_admin')}
+                                </button>
+                                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#673c1c] cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!inst.customerPaidByUpi}
+                                    disabled={upiClaimLoadingId === inst._id}
+                                    onChange={(e) => handleToggleUpiClaim(inst, e.target.checked)}
+                                    className="rounded border-[#d79e27] text-emerald-600 focus:ring-emerald-500 h-4 w-4 cursor-pointer"
+                                  />
+                                  <span>{t('completed_by_upi')}</span>
+                                </label>
+                                {inst.customerPaidByUpi && (
+                                  <div className="w-full max-w-xs space-y-1.5 bg-emerald-50 border border-emerald-200 rounded-lg p-2">
+                                    <span className="block text-[11px] font-bold text-emerald-800">
+                                      ✓ {t('upi_claimed_pending')}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="text"
+                                        maxLength={120}
+                                        value={
+                                          upiNotes[inst._id] !== undefined
+                                            ? upiNotes[inst._id]
+                                            : inst.customerUpiNote || ''
+                                        }
+                                        onChange={(e) =>
+                                          setUpiNotes((prev) => ({ ...prev, [inst._id]: e.target.value }))
+                                        }
+                                        placeholder={t('upi_ref_placeholder')}
+                                        className="flex-1 min-w-0 border border-emerald-300 rounded px-2 py-1 text-[11px] bg-white text-[#673c1c]"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={upiClaimLoadingId === inst._id}
+                                        onClick={() => handleToggleUpiClaim(inst, true)}
+                                        className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition shrink-0"
+                                      >
+                                        {upiClaimLoadingId === inst._id ? '...' : t('save_note')}
+                                      </button>
+                                    </div>
+                                    <p className="text-[10px] text-amber-800 font-medium">
+                                      {t('upi_call_whatsapp_reminder')}
+                                    </p>
+                                  </div>
+                                )}
+                              </div>
                             )}
                             {inst.status !== 'PAID' && !isUnlocked && (
                               <span className="text-gray-400 italic text-xs">Locked</span>
@@ -545,26 +690,147 @@ const CustomerDashboard = () => {
         </div>
       )}
 
-      {/* Payment Contact Modal */}
-      {showPaymentContact && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-[#fbf8eb] rounded-xl shadow-lg border border-[#e1b73e] max-w-sm w-full p-6 text-center">
-            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-yellow-100 mb-4">
+      {/* Payment Contact Modal (with Dynamic UPI QR below) */}
+      {paymentModal.isOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50"
+          onClick={() => setPaymentModal((prev) => ({ ...prev, isOpen: false }))}
+        >
+          <div
+            className="bg-[#fbf8eb] rounded-2xl shadow-xl border border-[#e1b73e] max-w-sm w-full max-h-[92vh] overflow-y-auto p-6 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-yellow-100 mb-3">
               <svg className="h-6 w-6 text-yellow-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
               </svg>
             </div>
             <h3 className="text-lg leading-6 font-bold text-[#673c1c] mb-2">Payment Contact</h3>
-            <div className="mt-2">
+            <div className="mt-1">
               <p className="text-sm text-[#965a1a]">
                 Please call <strong className="text-[#bc7b1f]">7029368862</strong> / <strong className="text-[#bc7b1f]">9046377730</strong> for the transaction.
               </p>
             </div>
-            <div className="mt-6">
+
+            {isValidUpiId(upiSettings.upiId) && paymentModal.qrDataUrl && (
+              <div className="mt-5 pt-4 border-t border-[#e8d5a7] flex flex-col items-center space-y-2.5">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#7b481c]">
+                  Or Scan &amp; Pay via UPI
+                </p>
+                <div className="p-2.5 bg-white rounded-2xl shadow-md border border-[#e1b73e]">
+                  <img
+                    src={paymentModal.qrDataUrl}
+                    alt="Installment UPI QR Code"
+                    className="w-48 h-48 object-contain"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[#673c1c]">
+                    {upiSettings.payeeName || DEFAULT_PAYEE_NAME}
+                  </p>
+                  <div className="flex items-center justify-center gap-1.5">
+                    <span className="text-xs font-mono text-emerald-700 font-semibold">
+                      {upiSettings.upiId}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(upiSettings.upiId);
+                          setPaymentModal((prev) => ({ ...prev, copiedUpi: true }));
+                          setTimeout(() => setPaymentModal((prev) => ({ ...prev, copiedUpi: false })), 2000);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#d79e27] text-[#7b481c] hover:bg-[#f5eecc] font-semibold"
+                    >
+                      {paymentModal.copiedUpi ? 'Copied!' : 'Copy'}
+                    </button>
+                  </div>
+                  <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-3 py-0.5 text-xs font-bold border border-emerald-300">
+                    {paymentModal.qrAmount > 0
+                      ? `Amount: ₹${paymentModal.qrAmount}`
+                      : 'Open Amount (Enter Any Amount)'}
+                  </span>
+                </div>
+
+                {paymentModal.upiUri && (
+                  <a
+                    href={paymentModal.upiUri}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold shadow-md transition"
+                  >
+                    {paymentModal.qrAmount > 0
+                      ? `Tap to Pay ₹${paymentModal.qrAmount} via UPI App`
+                      : 'Tap to Pay via UPI App'}
+                  </a>
+                )}
+                <p className="text-[11px] text-gray-500">
+                  Works with GPay, PhonePe, Paytm, BHIM &amp; all UPI apps
+                </p>
+              </div>
+            )}
+
+            {paymentModal.installment && paymentModal.installment.status !== 'PAID' && (
+              <div className="mt-4 p-3 rounded-xl bg-white border border-[#e1b73e] text-left space-y-2">
+                <label className="flex items-center gap-2.5 text-sm font-bold text-[#673c1c] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={!!paymentModal.installment.customerPaidByUpi}
+                    disabled={upiClaimLoadingId === paymentModal.installment._id}
+                    onChange={(e) => handleToggleUpiClaim(paymentModal.installment, e.target.checked)}
+                    className="rounded border-[#d79e27] text-emerald-600 focus:ring-emerald-500 h-4 w-4 cursor-pointer"
+                  />
+                  <span>{t('completed_by_upi')}</span>
+                </label>
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={
+                      upiNotes[paymentModal.installment._id] !== undefined
+                        ? upiNotes[paymentModal.installment._id]
+                        : paymentModal.installment.customerUpiNote || ''
+                    }
+                    onChange={(e) =>
+                      setUpiNotes((prev) => ({
+                        ...prev,
+                        [paymentModal.installment._id]: e.target.value,
+                      }))
+                    }
+                    placeholder={t('upi_ref_placeholder')}
+                    className="flex-1 min-w-0 border border-[#d79e27] rounded-lg px-2.5 py-1.5 text-xs bg-[#fbf8eb] text-[#673c1c]"
+                  />
+                  {paymentModal.installment.customerPaidByUpi && (
+                    <button
+                      type="button"
+                      disabled={upiClaimLoadingId === paymentModal.installment._id}
+                      onClick={() => handleToggleUpiClaim(paymentModal.installment, true)}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition shrink-0"
+                    >
+                      {upiClaimLoadingId === paymentModal.installment._id ? '...' : t('save_note')}
+                    </button>
+                  )}
+                </div>
+
+                {paymentModal.installment.customerPaidByUpi ? (
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    ✓ {t('upi_claimed_pending')} {t('upi_call_whatsapp_reminder')}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#965a1a]">
+                    {t('upi_call_whatsapp_reminder')}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="mt-5">
               <button
                 type="button"
                 className="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-[#bc7b1f] text-base font-medium text-white hover:bg-[#965a1a] focus:outline-none sm:text-sm"
-                onClick={() => setShowPaymentContact(false)}
+                onClick={() => setPaymentModal((prev) => ({ ...prev, isOpen: false }))}
               >
                 Close
               </button>

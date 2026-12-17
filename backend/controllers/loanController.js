@@ -4,6 +4,7 @@ const Installment = require('../models/Installment');
 const User = require('../models/User');
 const Customer = require('../models/Customer');
 const { applyOverdueFinesAndCibil } = require('./installmentController');
+const { fetchUpiSettingsDoc } = require('./settingsController');
 // const sendEmail = require('../utils/sendEmail');
 const sendEmail = async () => {}; // NODEMAILER DISABLED AS REQUESTED
 
@@ -190,11 +191,12 @@ const getMyLoanDashboard = async (req, res, next) => {
     try {
         await applyOverdueFinesAndCibil({ customerId: req.user._id });
 
-        const [customerDoc, loans, allInstallments, loanRequests] = await Promise.all([
+        const [customerDoc, loans, allInstallments, loanRequests, upiSettings] = await Promise.all([
             Customer.findById(req.user._id).select('-password'),
             Loan.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean(),
             Installment.find({ customer: req.user._id }).sort({ dueDate: 1 }).lean(),
-            LoanRequest.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean()
+            LoanRequest.find({ customer: req.user._id }).sort({ createdAt: -1 }).lean(),
+            fetchUpiSettingsDoc()
         ]);
 
         const installmentsByLoan = new Map();
@@ -212,7 +214,8 @@ const getMyLoanDashboard = async (req, res, next) => {
         res.json({
             profile: customerDoc ? { ...customerDoc._doc, role: 'CUSTOMER' } : null,
             loansData,
-            loanRequests
+            loanRequests,
+            upiSettings
         });
     } catch (error) {
         next(error);

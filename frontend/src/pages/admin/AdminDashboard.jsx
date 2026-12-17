@@ -1,10 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import QRCode from 'qrcode';
 import api from '../../utils/axiosConfig';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { generateCustomerFormPDF } from '../../utils/customerFormPdf';
 import DocumentScannerModal from '../../components/DocumentScannerModal';
 import FormScanModal from '../../components/FormScanModal';
-import { Camera, ScanLine } from 'lucide-react';
+import UpiSettingsModal from '../../components/UpiSettingsModal';
+import {
+  buildUpiPayUri,
+  buildQrServerUrl,
+  DEFAULT_PAYEE_NAME,
+  getEffectiveQrAmount,
+  isValidUpiId,
+} from '../../utils/upi';
+import { Camera, ScanLine, Settings, QrCode, Download, Image as ImageIcon, Share2, RotateCcw, AlertCircle, Check } from 'lucide-react';
 
 const AdminDashboard = () => {
   const { t } = useLanguage();
@@ -16,6 +25,8 @@ const AdminDashboard = () => {
   const [customers, setCustomers] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
+  const pendingNotifTargetRef = useRef(null);
+  const [highlightedNotifTarget, setHighlightedNotifTarget] = useState(null);
   const [adminScannerField, setAdminScannerField] = useState(null);
   const [showFormScanModal, setShowFormScanModal] = useState(false);
 
@@ -53,9 +64,30 @@ const AdminDashboard = () => {
   const [customerTotalPages, setCustomerTotalPages] = useState(1);
   const [customerTotalCount, setCustomerTotalCount] = useState(0);
 
+  // UPI Settings & Per-Installment QR State
+  const [upiSettings, setUpiSettings] = useState({ upiId: '', payeeName: DEFAULT_PAYEE_NAME });
+  const [showUpiSettingsModal, setShowUpiSettingsModal] = useState(false);
+  const [editingQrInstId, setEditingQrInstId] = useState(null);
+  const [qrAmountInput, setQrAmountInput] = useState('');
+  const [savingQrAmount, setSavingQrAmount] = useState(false);
+  const [qrCopied, setQrCopied] = useState(false);
+  const [canShareQrFile, setCanShareQrFile] = useState(false);
+
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.canShare) {
+      try {
+        const dummy = new File(['test'], 'qr.png', { type: 'image/png' });
+        setCanShareQrFile(navigator.canShare({ files: [dummy] }));
+      } catch {
+        setCanShareQrFile(false);
+      }
+    }
+  }, []);
+
   // WhatsApp / SMS Message Template Modal State
   const [whatsappModal, setWhatsappModal] = useState({
     isOpen: false,
+    mode: 'general', // 'general' | 'pre_payment'
     customerId: '',
     customerName: '',
     phone: '',
@@ -63,7 +95,14 @@ const AdminDashboard = () => {
     actionDetails: '',
     dateTime: '',
     messageText: '',
-    copied: false
+    copied: false,
+    qrAmount: 0,
+    defaultDueAmount: 0,
+    isCustomQrAmount: false,
+    upiUri: '',
+    qrDataUrl: '',
+    includeQrLink: true,
+    prePaymentContext: null,
   });
 
   const generateWhatsAppMessage = ({ customerId, customerName, actionTitle, actionDetails, dateTime }) => {
@@ -79,16 +118,60 @@ const AdminDashboard = () => {
       `Thank you for banking with us!`;
   };
 
+  const buildPrePaymentReminderText = ({
+    customerName,
+    customerId,
+    dueDateStr,
+    installmentAmount,
+    fineAmount,
+    defaultDue,
+    qrAmount,
+    isCustomQr,
+    upiCfg,
+    upiUri,
+    includeQrLink,
+  }) => {
+    const hasValidUpi = isValidUpiId(upiCfg?.upiId);
+    const senderName = upiCfg?.payeeName || DEFAULT_PAYEE_NAME;
+    const fineLine = fineAmount > 0 ? `\n⚠️ *Late Fine:* ₹${fineAmount}` : '';
+    const customQrLine = isCustomQr
+      ? `\n💳 *QR Payment Amount:* ${qrAmount === 0 ? 'Open Amount (Enter Any Amount)' : `₹${qrAmount}`}`
+      : '';
+
+    let upiSection = '';
+    if (hasValidUpi && upiUri) {
+      const qrImgUrl = buildQrServerUrl(upiUri);
+      const amountText = qrAmount > 0 ? `Exact ₹${qrAmount}` : 'via UPI (Enter Amount)';
+      const payLine = `Pay instantly via UPI (Tap below to pay ${amountText}):\n👉 ${upiUri}`;
+      const qrLine = includeQrLink
+        ? `📸 Scan & Pay QR Code (${qrAmount > 0 ? `Exact ₹${qrAmount}` : 'Open Amount'}):\n👉 ${qrImgUrl}`
+        : `(Scan the attached QR code image)`;
+      upiSection = `\n\n${payLine}\n\n— or —\n\n${qrLine}\n\nUPI ID: ${upiCfg.upiId}`;
+    }
+
+    return `*${senderName}*\n` +
+      `--------------------------------\n` +
+      `Hi ${customerName || 'Customer'},\n\n` +
+      `Friendly reminder regarding your upcoming/due loan installment:\n` +
+      `🆔 *Customer ID:* ${customerId || 'N/A'}\n` +
+      `📅 *Due Date:* ${dueDateStr}\n` +
+      `💰 *Installment Amount:* ₹${installmentAmount}` +
+      fineLine +
+      `\n💵 *Total Installment Due:* ₹${defaultDue}` +
+      customQrLine +
+      upiSection +
+      `\n\n🌐 *Portal:* https://swdo.in\n` +
+      `--------------------------------\n` +
+      `Thank you!`;
+  };
+
   const openWhatsAppDialog = ({ customerId, customerName, phone, actionTitle, actionDetails, dateObj }) => {
-    // If dateObj is provided and has zero time (e.g. from YYYY-MM-DD), use today's current time
     let dateFormatted = '';
     let timeFormatted = '';
 
     if (dateObj) {
       const d = new Date(dateObj);
       dateFormatted = d.toLocaleDateString('en-GB');
-
-      // If it's UTC midnight (hours === 0 && mins === 0 in UTC), attach current action time
       if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
         timeFormatted = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
       } else {
@@ -110,8 +193,10 @@ const AdminDashboard = () => {
       dateTime
     });
 
+    setQrCopied(false);
     setWhatsappModal({
       isOpen: true,
+      mode: 'general',
       customerId,
       customerName,
       phone: phone || '',
@@ -119,7 +204,86 @@ const AdminDashboard = () => {
       actionDetails,
       dateTime,
       messageText,
-      copied: false
+      copied: false,
+      qrAmount: 0,
+      defaultDueAmount: 0,
+      isCustomQrAmount: false,
+      upiUri: '',
+      qrDataUrl: '',
+      includeQrLink: true,
+      prePaymentContext: null,
+    });
+  };
+
+  const openPrePaymentWhatsAppDialog = async ({ customer, installment }) => {
+    const dueDateStr = new Date(installment.dueDate).toLocaleDateString('en-GB');
+    const installmentAmount = Number(installment.amount || 0);
+    const fineAmount = Number(installment.fine || 0);
+    const defaultDue = installmentAmount + fineAmount;
+    const qrAmount = getEffectiveQrAmount(installment);
+    const isCustomQr = installment.customQrAmount !== null && installment.customQrAmount !== undefined;
+    const hasValidUpi = isValidUpiId(upiSettings.upiId);
+
+    const upiUri = hasValidUpi
+      ? buildUpiPayUri({
+          upiId: upiSettings.upiId,
+          payeeName: upiSettings.payeeName || DEFAULT_PAYEE_NAME,
+          amount: qrAmount > 0 ? qrAmount : null,
+          noteTitle: `EMI ${customer.customerId} ${dueDateStr}`,
+        })
+      : '';
+
+    const prePaymentContext = {
+      customerName: customer.name,
+      customerId: customer.customerId,
+      dueDateStr,
+      installmentAmount,
+      fineAmount,
+      defaultDue,
+      qrAmount,
+      isCustomQr,
+      upiCfg: upiSettings,
+      upiUri,
+    };
+
+    const messageText = buildPrePaymentReminderText({
+      ...prePaymentContext,
+      includeQrLink: true,
+    });
+
+    let qrDataUrl = '';
+    if (hasValidUpi && upiUri) {
+      try {
+        qrDataUrl = await QRCode.toDataURL(upiUri, {
+          width: 320,
+          margin: 2,
+          color: { dark: '#000000', light: '#ffffff' },
+          errorCorrectionLevel: 'M',
+        });
+      } catch {
+        qrDataUrl = '';
+      }
+    }
+
+    setQrCopied(false);
+    setWhatsappModal({
+      isOpen: true,
+      mode: 'pre_payment',
+      customerId: customer.customerId,
+      customerName: customer.name,
+      phone: customer.whatsappNumber || '',
+      actionTitle: 'Installment Payment Reminder',
+      actionDetails: '',
+      dateTime: dueDateStr,
+      messageText,
+      copied: false,
+      qrAmount,
+      defaultDueAmount: defaultDue,
+      isCustomQrAmount: isCustomQr,
+      upiUri,
+      qrDataUrl,
+      includeQrLink: true,
+      prePaymentContext,
     });
   };
 
@@ -336,23 +500,135 @@ const AdminDashboard = () => {
   const fetchNotifications = async () => {
     try {
       const { data } = await api.get('/api/notifications/admin');
+      const items = Array.isArray(data) ? data : [];
       const cleared = JSON.parse(localStorage.getItem('cleared_notifs') || '{}');
-      const activeNotifs = data.filter(n => {
-        // If the cleared count is greater than or equal to current count, hide it
-        if (cleared[n.id] && cleared[n.id] >= n.count) return false;
-        return true;
+      const liveIds = new Set(items.map((item) => item.id));
+      let pruned = false;
+      Object.keys(cleared).forEach((key) => {
+        if (!liveIds.has(key)) {
+          delete cleared[key];
+          pruned = true;
+        }
       });
+      if (pruned) {
+        localStorage.setItem('cleared_notifs', JSON.stringify(cleared));
+      }
+      const activeNotifs = items.filter((n) => !cleared[n.id]);
       setNotifications(activeNotifs);
     } catch (err) {
       console.error('Failed to fetch notifications', err);
     }
   };
 
+  const handleClearAllNotifications = () => {
+    const cleared = JSON.parse(localStorage.getItem('cleared_notifs') || '{}');
+    notifications.forEach((n) => {
+      cleared[n.id] = true;
+    });
+    localStorage.setItem('cleared_notifs', JSON.stringify(cleared));
+    setNotifications([]);
+  };
+
+  const handleNotificationClick = (notif) => {
+    setShowNotifications(false);
+    const cleared = JSON.parse(localStorage.getItem('cleared_notifs') || '{}');
+    cleared[notif.id] = true;
+    localStorage.setItem('cleared_notifs', JSON.stringify(cleared));
+    setNotifications((prev) => prev.filter((n) => n.id !== notif.id));
+
+    setHighlightedNotifTarget({
+      regId: notif.targetRegistrationId || null,
+      requestId: notif.targetRequestId || null,
+      loanId: notif.targetLoanId || null,
+      installmentId: notif.targetInstallmentId || null,
+    });
+
+    if (notif.actionTab === 'customers' && notif.targetCustomerId) {
+      if (activeTab === 'customers') {
+        if (notif.targetLoanId) {
+          setExpandedLoans((prev) => ({ ...prev, [notif.targetLoanId]: true }));
+        }
+        viewCustomerProfile(notif.targetCustomerId);
+      } else {
+        pendingNotifTargetRef.current = {
+          customerId: notif.targetCustomerId,
+          loanId: notif.targetLoanId,
+          installmentId: notif.targetInstallmentId,
+        };
+        setActiveTab('customers');
+      }
+      return;
+    }
+
+    if (activeTab === notif.actionTab) {
+      fetchData();
+    } else {
+      setActiveTab(notif.actionTab);
+    }
+  };
+
+  const fetchUpiSettings = async () => {
+    try {
+      const { data } = await api.get('/api/settings/upi');
+      if (data) setUpiSettings(data);
+    } catch {
+      // ignore on background fetch
+    }
+  };
+
   useEffect(() => {
     fetchData();
     fetchNotifications();
-    setSelectedCustomer(null);
+    fetchUpiSettings();
+    const pendingTarget = pendingNotifTargetRef.current;
+    if (activeTab === 'customers' && pendingTarget?.customerId) {
+      pendingNotifTargetRef.current = null;
+      if (pendingTarget.loanId) {
+        setExpandedLoans((prev) => ({ ...prev, [pendingTarget.loanId]: true }));
+      }
+      viewCustomerProfile(pendingTarget.customerId);
+    } else {
+      setSelectedCustomer(null);
+    }
   }, [activeTab]);
+
+  useEffect(() => {
+    const onFocus = () => fetchNotifications();
+    window.addEventListener('focus', onFocus);
+    const interval = setInterval(fetchNotifications, 45000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!highlightedNotifTarget) return;
+    let elementId = null;
+    if (activeTab === 'registrations' && highlightedNotifTarget.regId) {
+      elementId = `reg-card-${highlightedNotifTarget.regId}`;
+    } else if (activeTab === 'loans' && highlightedNotifTarget.requestId) {
+      elementId = `loan-req-card-${highlightedNotifTarget.requestId}`;
+    } else if (activeTab === 'customers' && selectedCustomer && !selectedCustomer._loadingDetails && highlightedNotifTarget.installmentId) {
+      elementId = `inst-row-${highlightedNotifTarget.installmentId}`;
+    }
+    if (!elementId) return;
+
+    const scrollTimer = setTimeout(() => {
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+    const clearTimer = setTimeout(() => {
+      setHighlightedNotifTarget(null);
+    }, 6000);
+
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearTimer);
+    };
+  }, [highlightedNotifTarget, activeTab, registrations, loanRequests, selectedCustomer]);
 
   useEffect(() => {
     if (activeTab !== 'customers') return;
@@ -378,6 +654,7 @@ const AdminDashboard = () => {
     try {
       await api.put(`/api/registration/${id}/approve`, { password });
       fetchData();
+      fetchNotifications();
       alert('Registration approved and credentials sent to customer.');
     } catch (err) {
       alert(err.response?.data?.message || 'Error approving');
@@ -388,6 +665,7 @@ const AdminDashboard = () => {
     try {
       await api.put(`/api/registration/${id}/reject`);
       fetchData();
+      fetchNotifications();
     } catch (err) {
       alert('Error rejecting');
     }
@@ -401,6 +679,7 @@ const AdminDashboard = () => {
       const approvedReq = selectedLoanRequest;
       setSelectedLoanRequest(null);
       fetchData();
+      fetchNotifications();
 
       openWhatsAppDialog({
         customerId: approvedReq.customer?.customerId,
@@ -424,6 +703,7 @@ const AdminDashboard = () => {
     try {
       const { data } = await api.post(`/api/loans/request/${requestId}/reject`);
       fetchData();
+      fetchNotifications();
 
       openWhatsAppDialog({
         customerId: reqToReject?.customer?.customerId,
@@ -443,6 +723,7 @@ const AdminDashboard = () => {
       try {
         await api.post(`/api/loans/request/${requestId}/cancel-resolve`, { action });
         fetchData();
+        fetchNotifications();
       } catch (err) {
         alert(err.response?.data?.message || 'Error resolving cancellation');
       }
@@ -466,6 +747,9 @@ const AdminDashboard = () => {
             })
           );
 
+      if (data.upiSettings) {
+        setUpiSettings(data.upiSettings);
+      }
       setSelectedCustomer({ ...data.customer, loansData: loansWithInstallments, _loadingDetails: false });
     } catch (err) {
       alert('Failed to load customer profile');
@@ -475,7 +759,7 @@ const AdminDashboard = () => {
     }
   };
 
-    const handleMarkPaid = async (installmentId) => {
+    const handleMarkPaid = async (installmentId, defaultPaymentMethod = 'Cash') => {
       const today = new Date();
       const defaultDate = `${String(today.getDate()).padStart(2, '0')}-${String(today.getMonth() + 1).padStart(2, '0')}-${today.getFullYear()}`;
 
@@ -493,7 +777,7 @@ const AdminDashboard = () => {
         }
       }
 
-      const paymentMethod = prompt('Enter payment method (Cash or Online):', 'Cash');
+      const paymentMethod = prompt('Enter payment method (Cash or Online):', defaultPaymentMethod);
       if (!paymentMethod || !['Cash', 'Online'].includes(paymentMethod)) {
         alert('Invalid payment method. Cancelled.');
         return;
@@ -501,8 +785,9 @@ const AdminDashboard = () => {
 
       try {
         const { data } = await api.put(`/api/installments/${installmentId}/pay`, { paymentMethod, paymentDate });
-        // refresh profile
+        // refresh profile & notifications
         viewCustomerProfile(selectedCustomer._id);
+        fetchNotifications();
 
         const paidInst = data.installment;
         const actualPaymentDate = paidInst?.paymentDate ? new Date(paidInst.paymentDate) : new Date();
@@ -555,6 +840,7 @@ const AdminDashboard = () => {
         });
         setSelectedInstallments([]);
         viewCustomerProfile(selectedCustomer._id);
+        fetchNotifications();
 
         const actualPaymentDate = paymentDate ? new Date(paymentDate) : new Date();
         const fineNote = (data.totalFine || 0) > 0 ? ` (Principal: ₹${data.totalAmount} + Late Fine: ₹${data.totalFine} = Total Paid: ₹${data.totalPaid})` : (data.totalPaid ? ` (Total Paid: ₹${data.totalPaid})` : '');
@@ -581,9 +867,31 @@ const AdminDashboard = () => {
       try {
         const { data } = await api.put(`/api/installments/${inst._id}/cancel-overdue`);
         await viewCustomerProfile(selectedCustomer._id);
+        fetchNotifications();
         alert(data.message || 'Overdue cancelled successfully.');
       } catch (err) {
         alert(err.response?.data?.message || 'Error cancelling overdue');
+      }
+    };
+
+    const handleSaveQrAmount = async (instId, reset = false) => {
+      if (!reset) {
+        if (qrAmountInput === '' || Number(qrAmountInput) < 0 || Number.isNaN(Number(qrAmountInput))) {
+          alert('Please enter 0 (for Open Amount QR) or a valid positive amount.');
+          return;
+        }
+      }
+      setSavingQrAmount(true);
+      try {
+        const payload = reset ? { reset: true } : { customQrAmount: Number(qrAmountInput) };
+        await api.put(`/api/installments/${instId}/qr-amount`, payload);
+        setEditingQrInstId(null);
+        setQrAmountInput('');
+        await viewCustomerProfile(selectedCustomer._id);
+      } catch (err) {
+        alert(err.response?.data?.message || 'Failed to update QR amount');
+      } finally {
+        setSavingQrAmount(false);
       }
     };
 
@@ -895,14 +1203,28 @@ const AdminDashboard = () => {
 
     return (
       <div>
-        <div className="flex justify-between items-center mb-8 relative">
+        <div className="flex justify-between items-center mb-8 relative gap-3">
           <h1 className="text-3xl font-bold text-[#7b481c]">{t('admin_dashboard')}</h1>
 
-          <div className="relative">
+          <div className="flex items-center gap-2 relative">
             <button
-              onClick={() => setShowNotifications(!showNotifications)}
-              className="p-2 rounded-full hover:bg-gray-100 transition relative"
+              type="button"
+              onClick={() => setShowUpiSettingsModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#d79e27] bg-[#fbf8eb] text-[#7b481c] hover:bg-[#f5eecc] text-xs sm:text-sm font-semibold shadow-xs transition cursor-pointer"
+              title="Configure Admin UPI ID & QR Settings"
             >
+              <Settings className="w-4 h-4 text-[#bc7b1f]" />
+              <span className="hidden sm:inline">UPI Settings</span>
+              {isValidUpiId(upiSettings.upiId) && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500" title={`Active: ${upiSettings.upiId}`} />
+              )}
+            </button>
+
+            <div className="relative">
+              <button
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="p-2 rounded-full hover:bg-gray-100 transition relative"
+              >
               <svg xmlns="http://www.w3.org/2000/svg" className="h-7 w-7 text-[#bc7b1f]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
               </svg>
@@ -914,39 +1236,72 @@ const AdminDashboard = () => {
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 mt-2 w-72 bg-white rounded-lg shadow-xl border border-gray-200 z-50 overflow-hidden">
-                <div className="p-3 bg-[#f5eecc] border-b font-bold text-[#7b481c]">
-                  Notifications
+              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-2xl border border-[#e1b73e] z-50 overflow-hidden">
+                <div className="p-3 bg-[#f5eecc] border-b border-[#e1b73e] font-bold text-[#7b481c] flex items-center justify-between gap-2">
+                  <span>Notifications ({notifications.length})</span>
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllNotifications}
+                      className="text-xs font-semibold text-[#965a1a] hover:text-[#673c1c] underline cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  )}
                 </div>
-                <div className="max-h-64 overflow-y-auto">
+                <div className="max-h-96 overflow-y-auto divide-y divide-gray-100">
                   {notifications.length === 0 ? (
-                    <div className="p-4 text-gray-500 text-sm text-center">No new notifications</div>
+                    <div className="p-5 text-gray-500 text-sm text-center">No new notifications</div>
                   ) : (
-                    notifications.map(notif => (
-                      <div
-                        key={notif.id}
-                        onClick={() => {
-                          setActiveTab(notif.actionTab);
-                          setShowNotifications(false);
-                          const cleared = JSON.parse(localStorage.getItem('cleared_notifs') || '{}');
-                          cleared[notif.id] = notif.count;
-                          localStorage.setItem('cleared_notifs', JSON.stringify(cleared));
-                          setNotifications(prev => prev.filter(n => n.id !== notif.id));
-                        }}
-                        className="p-3 border-b hover:bg-gray-50 cursor-pointer transition text-sm text-gray-800 flex items-start gap-3"
-                      >
-                        <div className="mt-0.5">
-                          {notif.type === 'registration' && <span className="w-2 h-2 mt-1.5 block rounded-full bg-blue-500"></span>}
-                          {notif.type === 'loan' && <span className="w-2 h-2 mt-1.5 block rounded-full bg-yellow-500"></span>}
-                          {notif.type === 'installment' && <span className="w-2 h-2 mt-1.5 block rounded-full bg-red-500"></span>}
+                    notifications.map((notif) => {
+                      const badgeMeta =
+                        notif.type === 'upi_claimed'
+                          ? { dot: 'bg-emerald-500', pill: 'bg-emerald-100 text-emerald-800', label: 'UPI Paid' }
+                          : notif.type === 'loan_cancel'
+                            ? { dot: 'bg-orange-500', pill: 'bg-orange-100 text-orange-800', label: 'Cancel Req' }
+                            : notif.type === 'loan'
+                              ? { dot: 'bg-amber-500', pill: 'bg-amber-100 text-amber-800', label: 'Loan Req' }
+                              : notif.type === 'registration'
+                                ? { dot: 'bg-blue-500', pill: 'bg-blue-100 text-blue-800', label: 'Registration' }
+                                : notif.isOverdue
+                                  ? { dot: 'bg-red-500', pill: 'bg-red-100 text-red-800', label: 'Overdue' }
+                                  : { dot: 'bg-yellow-500', pill: 'bg-yellow-100 text-yellow-800', label: 'Due Soon' };
+
+                      return (
+                        <div
+                          key={notif.id}
+                          onClick={() => handleNotificationClick(notif)}
+                          className="p-3 hover:bg-[#fbf8eb] cursor-pointer transition text-sm text-gray-800 flex items-start gap-2.5"
+                        >
+                          <span className={`w-2.5 h-2.5 mt-1.5 rounded-full shrink-0 ${badgeMeta.dot}`} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2 mb-0.5">
+                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${badgeMeta.pill}`}>
+                                {badgeMeta.label}
+                              </span>
+                              {notif.createdAt && (
+                                <span className="text-[10px] text-gray-400 shrink-0">
+                                  {new Date(notif.createdAt).toLocaleDateString('en-GB')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-semibold text-[#673c1c] leading-snug break-words">
+                              {notif.title || notif.message}
+                            </p>
+                            {notif.title && notif.message && (
+                              <p className="text-xs text-gray-600 mt-0.5 break-words">
+                                {notif.message}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        <span className="font-medium">{notif.message}</span>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
 
@@ -974,7 +1329,13 @@ const AdminDashboard = () => {
           <div className="space-y-6">
             {registrations.length === 0 && <p className="text-[#d79e27] text-center py-8">{t('no_pending_registrations')}</p>}
             {registrations.map(req => (
-              <div key={req._id} className="bg-white p-8 rounded-xl shadow-sm border border-gray-100 hover:shadow-md transition">
+              <div
+                key={req._id}
+                id={`reg-card-${req._id}`}
+                className={`bg-white p-8 rounded-xl shadow-sm border hover:shadow-md transition ${
+                  highlightedNotifTarget?.regId === req._id ? 'ring-2 ring-[#bc7b1f] bg-[#fffdf5] border-[#bc7b1f]' : 'border-gray-100'
+                }`}
+              >
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
                   <div className="flex items-center gap-6">
                     <img src={req.photoUrl || 'https://via.placeholder.com/150'} alt="Applicant" className="w-24 h-24 rounded-full object-cover border-4 border-[#fbf8eb]" />
@@ -1031,7 +1392,13 @@ const AdminDashboard = () => {
           <div className="space-y-4">
             {loanRequests.length === 0 && <p className="text-[#d79e27]">{t('no_pending_loans')}</p>}
             {loanRequests.map(req => (
-              <div key={req._id} className="bg-white p-6 rounded shadow border">
+              <div
+                key={req._id}
+                id={`loan-req-card-${req._id}`}
+                className={`bg-white p-6 rounded shadow border transition ${
+                  highlightedNotifTarget?.requestId === req._id ? 'ring-2 ring-[#bc7b1f] bg-[#fffdf5] border-[#bc7b1f]' : ''
+                }`}
+              >
                 <div className="flex justify-between items-center">
                   <div>
                     <h3 className="text-lg font-bold text-[#7b481c]">
@@ -1577,7 +1944,17 @@ const AdminDashboard = () => {
                           </thead>
                           <tbody className="divide-y divide-gray-200">
                             {data.installments.map(inst => (
-                              <tr key={inst._id}>
+                              <tr
+                                key={inst._id}
+                                id={`inst-row-${inst._id}`}
+                                className={
+                                  highlightedNotifTarget?.installmentId === inst._id
+                                    ? 'bg-amber-50/90 ring-2 ring-inset ring-amber-400 transition'
+                                    : inst.customerPaidByUpi && inst.status !== 'PAID'
+                                      ? 'bg-emerald-50/40'
+                                      : ''
+                                }
+                              >
                                 <td className="px-4 py-2">
                                   {inst.status !== 'PAID' && (
                                     <input
@@ -1618,29 +1995,131 @@ const AdminDashboard = () => {
                                       }`}>
                                       {inst.status}
                                     </span>
-                                    {inst.overdueWaived && (
-                                      <span className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-blue-700 border border-blue-200 font-medium">
-                                        Overdue Waived
-                                      </span>
+                                      {inst.overdueWaived && (
+                                        <span className="px-2 py-0.5 rounded text-[11px] bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                                          Overdue Waived
+                                        </span>
+                                      )}
+                                      {inst.customerPaidByUpi && inst.status !== 'PAID' && (
+                                        <span className="px-2 py-0.5 rounded text-[11px] bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">
+                                          ✓ Customer: Completed by UPI
+                                        </span>
+                                      )}
+                                    </div>
+                                    {inst.customerPaidByUpi && inst.status !== 'PAID' && (inst.customerUpiNote || inst.customerPaidByUpiAt) && (
+                                      <div className="text-[11px] text-emerald-800 mt-1">
+                                        {inst.customerUpiNote && <span className="font-medium block">Ref: {inst.customerUpiNote}</span>}
+                                        {inst.customerPaidByUpiAt && (
+                                          <span className="text-[10px] text-emerald-700">
+                                            Reported {new Date(inst.customerPaidByUpiAt).toLocaleString('en-GB')}
+                                          </span>
+                                        )}
+                                      </div>
                                     )}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-2">
-                                  {inst.status !== 'PAID' && (
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <button
-                                        onClick={() => handleMarkPaid(inst._id)}
-                                        className="text-[#bc7b1f] hover:underline font-medium"
-                                      >
-                                        Mark Paid
-                                      </button>
-                                      {(inst.status === 'OVERDUE' || (inst.fine || 0) > 0) && (
+                                  </td>
+                                  <td className="px-4 py-2">
+                                    {inst.status !== 'PAID' && (
+                                      <div className="space-y-2">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <button
+                                            onClick={() => handleMarkPaid(inst._id, inst.customerPaidByUpi ? 'Online' : 'Cash')}
+                                            className="text-[#bc7b1f] hover:underline font-medium"
+                                          >
+                                            Mark Paid
+                                          </button>
+                                        {(inst.status === 'OVERDUE' || (inst.fine || 0) > 0) && (
+                                          <button
+                                            onClick={() => handleCancelOverdue(inst)}
+                                            className="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded hover:bg-red-100 transition font-medium"
+                                          >
+                                            Cancel Overdue
+                                          </button>
+                                        )}
                                         <button
-                                          onClick={() => handleCancelOverdue(inst)}
-                                          className="text-xs bg-red-50 text-red-700 border border-red-200 px-2 py-0.5 rounded hover:bg-red-100 transition font-medium"
+                                          type="button"
+                                          onClick={() => openPrePaymentWhatsAppDialog({ customer: selectedCustomer, installment: inst })}
+                                          title="Send Pre-Payment WhatsApp Reminder with UPI QR"
+                                          className="text-xs bg-green-50 text-green-700 border border-green-300 px-2 py-1 rounded hover:bg-green-100 transition flex items-center gap-1 font-medium shadow-sm hover:shadow"
                                         >
-                                          Cancel Overdue
+                                          <svg xmlns="http://www.w3.org/2000/svg" className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                                          </svg>
+                                          Message
                                         </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (editingQrInstId === inst._id) {
+                                              setEditingQrInstId(null);
+                                              setQrAmountInput('');
+                                            } else {
+                                              setEditingQrInstId(inst._id);
+                                              setQrAmountInput(
+                                                inst.customQrAmount !== null && inst.customQrAmount !== undefined
+                                                  ? String(inst.customQrAmount)
+                                                  : ''
+                                              );
+                                            }
+                                          }}
+                                          title="Set custom QR payment amount for this installment (leaves table amount unchanged)"
+                                          className={`text-xs px-2 py-1 rounded border transition flex items-center gap-1 font-medium shadow-sm ${
+                                            inst.customQrAmount !== null && inst.customQrAmount !== undefined
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                              : 'bg-[#fbf8eb] text-[#7b481c] border-[#d79e27] hover:bg-[#f5eecc]'
+                                          }`}
+                                        >
+                                          <QrCode className="w-3 h-3" />
+                                          <span>
+                                            Set Amount
+                                            {inst.customQrAmount !== null && inst.customQrAmount !== undefined
+                                              ? inst.customQrAmount === 0
+                                                ? ' (Open)'
+                                                : ` (₹${inst.customQrAmount})`
+                                              : ''}
+                                          </span>
+                                        </button>
+                                      </div>
+
+                                      {editingQrInstId === inst._id && (
+                                        <div className="p-2.5 bg-[#fbf8eb] border border-[#e1b73e] rounded-lg flex flex-wrap items-center gap-2 text-xs">
+                                          <span className="font-semibold text-[#7b481c]">QR Amount (₹):</span>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step="any"
+                                            value={qrAmountInput}
+                                            onChange={(e) => setQrAmountInput(e.target.value)}
+                                            placeholder={`Default ₹${inst.amount + (inst.fine || 0)} | 0 = Open`}
+                                            className="w-40 border border-[#d79e27] rounded px-2 py-1 text-xs bg-white text-[#673c1c]"
+                                          />
+                                          <button
+                                            type="button"
+                                            disabled={savingQrAmount}
+                                            onClick={() => handleSaveQrAmount(inst._id, false)}
+                                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded font-semibold transition disabled:opacity-50"
+                                          >
+                                            {savingQrAmount ? 'Saving...' : 'Save'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={savingQrAmount}
+                                            onClick={() => handleSaveQrAmount(inst._id, true)}
+                                            className="bg-white hover:bg-gray-100 text-[#7b481c] border border-[#d79e27] px-2.5 py-1 rounded font-semibold transition disabled:opacity-50"
+                                            title="Revert QR back to original installment + fine amount"
+                                          >
+                                            Reset
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingQrInstId(null);
+                                              setQrAmountInput('');
+                                            }}
+                                            className="text-gray-500 hover:text-gray-800 px-1.5 py-1 font-medium"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
                                       )}
                                     </div>
                                   )}
@@ -1916,15 +2395,23 @@ const AdminDashboard = () => {
         {/* WHATSAPP / SMS MESSAGE TEMPLATE MODAL */}
         {whatsappModal.isOpen && (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-emerald-100 flex flex-col gap-4">
+            <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-6 shadow-2xl border border-emerald-100 flex flex-col gap-4">
               <div className="flex justify-between items-center border-b pb-3">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-lg">
                     💬
                   </div>
                   <div>
-                    <h3 className="text-lg font-bold text-[#7b481c]">WhatsApp / SMS Notification</h3>
-                    <p className="text-xs text-gray-500">Auto-generated template ready to copy and send</p>
+                    <h3 className="text-lg font-bold text-[#7b481c]">
+                      {whatsappModal.mode === 'pre_payment'
+                        ? 'WhatsApp Payment Reminder & UPI QR'
+                        : 'WhatsApp / SMS Notification'}
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      {whatsappModal.mode === 'pre_payment'
+                        ? 'Payment reminder with instant UPI link & scannable QR code'
+                        : 'Auto-generated template ready to copy and send'}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -1951,21 +2438,181 @@ const AdminDashboard = () => {
                 )}
               </div>
 
+              {/* Pre-Payment Dynamic UPI QR Card (Matches SD-Ledger WhatsAppNudgeModal) */}
+              {whatsappModal.mode === 'pre_payment' && !isValidUpiId(upiSettings.upiId) && (
+                <div className="flex items-start justify-between gap-3 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold text-amber-900 block">No UPI ID Configured Yet</span>
+                      <p className="text-amber-700 text-[11px] mt-0.5">
+                        Configure your UPI ID in Settings to include 1-tap UPI link &amp; scannable QR code.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWhatsappModal(prev => ({ ...prev, isOpen: false }));
+                      setShowUpiSettingsModal(true);
+                    }}
+                    className="px-3 py-1 text-[11px] font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white shrink-0 cursor-pointer"
+                  >
+                    Configure UPI
+                  </button>
+                </div>
+              )}
+
+              {whatsappModal.mode === 'pre_payment' && isValidUpiId(upiSettings.upiId) && whatsappModal.qrDataUrl && (
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      onClick={() => {
+                        const a = document.createElement('a');
+                        a.href = whatsappModal.qrDataUrl;
+                        a.download = `UPI-QR-${whatsappModal.customerId}-${whatsappModal.qrAmount}.png`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                      }}
+                      className="p-1.5 bg-white rounded-xl shadow-xs border border-gray-200 shrink-0 cursor-pointer hover:border-emerald-500 transition"
+                      title="Click to download QR image"
+                    >
+                      <img
+                        src={whatsappModal.qrDataUrl}
+                        alt="UPI QR"
+                        className="w-16 h-16 object-contain"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-[#673c1c]">Dynamic UPI QR</span>
+                        <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md border border-emerald-200 whitespace-nowrap">
+                          {whatsappModal.qrAmount > 0 ? `Exact ₹${whatsappModal.qrAmount}` : 'Open Amount (₹0)'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-gray-600 block mt-0.5 truncate">
+                        {upiSettings.upiId}
+                      </span>
+                      <span className="text-[10px] text-gray-400 block mt-0.5">
+                        Scan to pay or copy/save image
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-200">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await fetch(whatsappModal.qrDataUrl);
+                          const blob = await res.blob();
+                          if (typeof window !== 'undefined' && 'ClipboardItem' in window) {
+                            const item = new window.ClipboardItem({ 'image/png': blob });
+                            await navigator.clipboard.write([item]);
+                            setQrCopied(true);
+                            setTimeout(() => setQrCopied(false), 3000);
+                          } else {
+                            alert('Image copy is not supported in this browser. Please click Save instead.');
+                          }
+                        } catch {
+                          alert('Could not copy QR image automatically. Please click Save instead.');
+                        }
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-emerald-500 hover:text-emerald-700 text-xs font-semibold transition cursor-pointer"
+                      title="Copy QR image to clipboard (Ctrl+V into WhatsApp)"
+                    >
+                      {qrCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>Copy Image</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const a = document.createElement('a');
+                        a.href = whatsappModal.qrDataUrl;
+                        a.download = `UPI-QR-${whatsappModal.customerId}-${whatsappModal.qrAmount}.png`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 hover:border-emerald-500 hover:text-emerald-700 text-xs font-semibold transition cursor-pointer"
+                      title="Download QR PNG"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Save</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Template Preview Box */}
               <div className="relative">
-                <label className="block text-xs font-bold text-[#bc7b1f] uppercase tracking-wider mb-1.5">
-                  Message Template (swdo.in)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-bold text-[#bc7b1f] uppercase tracking-wider">
+                    Message Template (swdo.in)
+                  </label>
+                  {whatsappModal.mode === 'pre_payment' && whatsappModal.prePaymentContext && (
+                    <div className="flex items-center gap-3">
+                      {isValidUpiId(upiSettings.upiId) && (
+                        <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-medium text-gray-600 select-none">
+                          <input
+                            type="checkbox"
+                            checked={whatsappModal.includeQrLink}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setWhatsappModal((prev) => ({
+                                ...prev,
+                                includeQrLink: checked,
+                                messageText: buildPrePaymentReminderText({
+                                  ...prev.prePaymentContext,
+                                  includeQrLink: checked,
+                                }),
+                              }));
+                            }}
+                            className="rounded border-gray-300 text-emerald-600 w-3.5 h-3.5 cursor-pointer"
+                          />
+                          <span>Include QR preview link</span>
+                        </label>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWhatsappModal((prev) => ({
+                            ...prev,
+                            messageText: buildPrePaymentReminderText({
+                              ...prev.prePaymentContext,
+                              includeQrLink: prev.includeQrLink,
+                            }),
+                          }))
+                        }
+                        className="text-[11px] font-semibold text-emerald-700 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <textarea
-                  readOnly
+                  readOnly={whatsappModal.mode !== 'pre_payment'}
                   value={whatsappModal.messageText}
-                  rows={9}
+                  onChange={(e) => setWhatsappModal(prev => ({ ...prev, messageText: e.target.value }))}
+                  rows={whatsappModal.mode === 'pre_payment' ? 10 : 9}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 select-all resize-none shadow-inner"
                 />
               </div>
 
               {/* Modal Actions */}
-              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+              <div className="flex flex-col sm:flex-row flex-wrap gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={async () => {
@@ -1975,7 +2622,7 @@ const AdminDashboard = () => {
                       setTimeout(() => {
                         setWhatsappModal(prev => ({ ...prev, copied: false }));
                       }, 3000);
-                    } catch (err) {
+                    } catch {
                       alert('Failed to copy to clipboard automatically. Please select text to copy.');
                     }
                   }}
@@ -2001,6 +2648,30 @@ const AdminDashboard = () => {
                   )}
                 </button>
 
+                {whatsappModal.mode === 'pre_payment' && canShareQrFile && whatsappModal.qrDataUrl && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await fetch(whatsappModal.qrDataUrl);
+                        const blob = await res.blob();
+                        const file = new File([blob], `UPI-QR-${whatsappModal.customerId}.png`, { type: 'image/png' });
+                        await navigator.share({
+                          files: [file],
+                          text: whatsappModal.messageText,
+                          title: `UPI Payment - ${whatsappModal.customerName}`,
+                        });
+                      } catch {
+                        // user cancelled share
+                      }
+                    }}
+                    className="flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl font-bold bg-teal-600 hover:bg-teal-700 text-white transition shadow-md"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>Share QR</span>
+                  </button>
+                )}
+
                 {(() => {
                   const waPhone = formatWhatsAppPhone(whatsappModal.phone);
                   const waHref = waPhone
@@ -2011,6 +2682,21 @@ const AdminDashboard = () => {
                       href={waHref}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={async () => {
+                        if (whatsappModal.mode === 'pre_payment' && whatsappModal.qrDataUrl) {
+                          try {
+                            const res = await fetch(whatsappModal.qrDataUrl);
+                            const blob = await res.blob();
+                            if (typeof window !== 'undefined' && 'ClipboardItem' in window) {
+                              const item = new window.ClipboardItem({ 'image/png': blob });
+                              await navigator.clipboard.write([item]);
+                              setQrCopied(true);
+                            }
+                          } catch {
+                            // non-blocking
+                          }
+                        }
+                      }}
                       title={`Open WhatsApp chat with ${whatsappModal.phone}`}
                       className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl font-bold bg-[#25D366] hover:bg-[#1ebe57] text-white transition shadow-md"
                     >
@@ -2041,6 +2727,15 @@ const AdminDashboard = () => {
               </div>
             </div>
           </div>
+        )}
+
+        {showUpiSettingsModal && (
+          <UpiSettingsModal
+            isOpen={showUpiSettingsModal}
+            initialSettings={upiSettings}
+            onClose={() => setShowUpiSettingsModal(false)}
+            onSaveSuccess={(saved) => setUpiSettings(saved)}
+          />
         )}
 
       </div>

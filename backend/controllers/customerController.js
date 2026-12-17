@@ -3,6 +3,7 @@ const Loan = require('../models/Loan');
 const Installment = require('../models/Installment');
 const bcrypt = require('bcryptjs');
 const { applyOverdueFinesAndCibil } = require('./installmentController');
+const { fetchUpiSettingsDoc } = require('./settingsController');
 
 // Helper
 const generateUniqueId = async () => {
@@ -78,10 +79,11 @@ const getAllCustomers = async (req, res, next) => {
 const getCustomerById = async (req, res, next) => {
     try {
         await applyOverdueFinesAndCibil({ customerId: req.params.id });
-        const [customer, loans, allInstallments] = await Promise.all([
+        const [customer, loans, allInstallments, upiSettings] = await Promise.all([
             Customer.findById(req.params.id).select('-password'),
             Loan.find({ customer: req.params.id }).sort({ createdAt: -1 }).lean(),
-            Installment.find({ customer: req.params.id }).sort({ dueDate: 1 }).lean()
+            Installment.find({ customer: req.params.id }).sort({ dueDate: 1 }).lean(),
+            fetchUpiSettingsDoc()
         ]);
         if (!customer) {
             res.status(404);
@@ -100,7 +102,7 @@ const getCustomerById = async (req, res, next) => {
             installments: installmentsByLoan.get(loan._id.toString()) || []
         }));
 
-        res.json({ customer, loans, loansData });
+        res.json({ customer, loans, loansData, upiSettings });
     } catch (error) {
         next(error);
     }

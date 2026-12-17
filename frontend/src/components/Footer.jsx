@@ -17,7 +17,10 @@ const Footer = () => {
               <h3 className="text-xl font-bold text-[#e1b73e]">About Us</h3>
             </div>
             <p className="text-sm md:text-base leading-relaxed text-[#f5eecc] italic">
-              "Empowering families and building futures. We are dedicated to providing accessible financial loans specifically tailored to support married women and married couples."
+              "Empowering families and building futures. We are dedicated to providing accessible micro-financial loans to support women, families, and eligible applicants."
+            </p>
+            <p className="text-xs leading-relaxed text-[#efdf9e] mt-3">
+              Note: Online UPI QR payments require mandatory call or WhatsApp confirmation to the authority and remain pending until verified by the Admin.
             </p>
           </div>
 
@@ -50,6 +53,14 @@ const Footer = () => {
                     <path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" />
                   </svg>
                   Terms and Conditions
+                </Link>
+              </li>
+              <li>
+                <Link to="/customer/login" className="text-[#f5eecc] hover:text-[#e1b73e] transition flex items-center gap-2">
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                    <path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" />
+                  </svg>
+                  Customer Login
                 </Link>
               </li>
               <li>

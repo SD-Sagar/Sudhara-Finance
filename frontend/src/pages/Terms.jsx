@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../contexts/LanguageContext';
 import TermsContentEn from '../components/TermsContentEn';
 import TermsContentBn from '../components/TermsContentBn';
+import TermsImportantNotice from '../components/TermsImportantNotice';
 
 const Terms = () => {
   const { language, t } = useLanguage();
@@ -23,27 +24,7 @@ const Terms = () => {
           {language === 'bn' ? <TermsContentBn /> : <TermsContentEn />}
 
           <hr className="my-8 border-[#bc7b1f]" />
-          <h2 className="text-3xl font-bold text-[#673c1c] mt-8 mb-4 text-center">{t('important_notice')}</h2>
-          
-          {language === 'bn' ? (
-            <>
-              <p className="mb-4">একটি ঋণ গ্রহণ করার আগে দয়া করে সমস্ত ঋণের নথিপত্র সাবধানে পড়ুন। নিশ্চিত করুন যে আপনি ঋণের পরিমাণ, সুদের হার, ফি, পরিশোধের সময়সূচী, নির্ধারিত তারিখ এবং খেলাপির পরিণতি বুঝতে পেরেছেন। মিথ্যা তথ্য প্রদান করবেন না বা বিদ্যমান আর্থিক বাধ্যবাধকতা গোপন করবেন না।</p>
-              <p className="mb-4">সংস্থার ওয়েবসাইটে নিবন্ধন ঋণ অনুমোদনের নিশ্চয়তা দেয় না। সংস্থা তার প্রযোজ্য যাচাইকরণ এবং অনুমোদন প্রক্রিয়া সম্পন্ন করার পরেই একটি ঋণের আবেদন বিবেচনা করা হবে।</p>
-              <p className="mb-4">ওয়েবসাইটটি প্রাথমিকভাবে একটি গ্রাহক যোগাযোগ, অ্যাপ্লিকেশন পরিচালনা, ঋণ খতিয়ান, কিস্তি ট্র্যাকিং এবং রেকর্ড রাখার প্ল্যাটফর্ম হিসাবে কাজ করে। এটি নিজে ব্যাঙ্কিং পরিষেবা প্রদান করে না, গ্রাহকের তহবিল ধারণ করে না বা স্বাধীনভাবে আর্থিক লেনদেন প্রক্রিয়া বা সম্পাদন করে না। প্রকৃত আর্থিক লেনদেন এবং তাদের যাচাইকরণ সংস্থা তার প্রযোজ্য পদ্ধতি অনুযায়ী আলাদাভাবে পরিচালনা করে।</p>
-              <p className="mb-4">দয়া করে নিশ্চিত করুন যে সংস্থায় জমা দেওয়া সমস্ত ব্যক্তিগত তথ্য এবং নথিপত্র সঠিক এবং আপনার নিজস্ব বা যথাযথ অনুমোদনের সাথে জমা দেওয়া হয়েছে।</p>
-              <p className="mb-4">যোগ্যতা, নিবন্ধন, পরিশোধ, ঋণের শর্তাবলী, অর্থপ্রদানের স্থিতি বা অন্যান্য বিষয়ে কোনো প্রশ্নের জন্য, প্রযোজ্য ঋণ চুক্তি গ্রহণ বা স্বাক্ষর করার আগে অনুগ্রহ করে সংস্থার সাথে যোগাযোগ করুন।</p>
-              <p className="mb-4">নিবন্ধন বা ঋণের আবেদন এগিয়ে নিয়ে যাওয়ার মাধ্যমে, আবেদনকারী নিশ্চিত করেন যে তারা প্রযোজ্য শর্তাবলী পড়েছেন, বুঝেছেন এবং সম্মত হয়েছেন।</p>
-            </>
-          ) : (
-            <>
-              <p className="mb-4">Please read all loan documents carefully before accepting a loan. Make sure you understand the loan amount, interest rate, fees, repayment schedule, due dates, and consequences of default. Do not provide false information or conceal existing financial obligations.</p>
-              <p className="mb-4">Registration on the Organization's website does not guarantee loan approval. A loan application will be considered only after the Organization completes its applicable verification and approval process.</p>
-              <p className="mb-4">The website primarily functions as a customer communication, application-management, loan-ledger, installment-tracking, and record-keeping platform. It does not itself provide banking services, hold customer funds, or independently process or execute financial transactions. Actual financial transactions and their verification are handled separately by the Organization according to its applicable procedures.</p>
-              <p className="mb-4">Please ensure that all personal information and documents submitted to the Organization are accurate and belong to you or are submitted with appropriate authorization.</p>
-              <p className="mb-4">For any questions regarding eligibility, registration, repayment, loan terms, payment status, or other matters, please contact the Organization before accepting or signing the applicable loan agreement.</p>
-              <p className="mb-4">By proceeding with registration or a loan application, the applicant confirms that they have read, understood, and agreed to the applicable Terms & Conditions.</p>
-            </>
-          )}
+          <TermsImportantNotice />
 
           <h2 className="text-2xl font-bold text-[#7b481c] mt-12 mb-4">{t('contact_information')}</h2>
           <p className="mb-4 text-lg">
@@ -73,7 +54,7 @@ const Terms = () => {
           onClick={() => navigate(-1)} 
           className="bg-[#bc7b1f] text-white px-8 py-3 rounded-lg font-bold text-lg shadow-md hover:bg-[#965a1a] hover:shadow-lg transition-all"
         >
-          {t('go_back_to_dashboard')}
+          {t('go_back')}
         </button>
       </div>
     </div>

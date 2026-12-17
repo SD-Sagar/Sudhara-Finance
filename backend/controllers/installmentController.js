@@ -344,10 +344,119 @@ const bulkMarkInstallmentsPaid = async (req, res, next) => {
     }
 };
 
+// @desc    Admin sets or resets custom QR amount for an unpaid installment (does not alter ledger amount/fine)
+// @route   PUT /api/installments/:id/qr-amount
+// @access  Private/Admin
+const setInstallmentQrAmount = async (req, res, next) => {
+    try {
+        const installment = await Installment.findById(req.params.id);
+        if (!installment) {
+            res.status(404);
+            return next(new Error('Installment not found'));
+        }
+
+        if (installment.status === 'PAID') {
+            res.status(400);
+            return next(new Error('Cannot set QR amount on an already paid installment'));
+        }
+
+        const { customQrAmount, reset } = req.body;
+        if (reset === true || customQrAmount === null || customQrAmount === '' || customQrAmount === undefined) {
+            installment.customQrAmount = null;
+        } else {
+            const parsed = Number(customQrAmount);
+            if (Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0) {
+                res.status(400);
+                return next(new Error('QR amount must be 0 or a positive number'));
+            }
+            installment.customQrAmount = Math.round(parsed * 100) / 100;
+        }
+
+        await installment.save();
+        res.json({
+            message: installment.customQrAmount === null
+                ? 'Installment QR amount reset to default (installment + fine).'
+                : installment.customQrAmount === 0
+                    ? 'Installment QR set to Open Amount (₹0 / Free to Edit).'
+                    : `Installment QR amount set to ₹${installment.customQrAmount}.`,
+            installment
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+// @desc    Customer toggles or updates "Completed by UPI" confirmation on their unlocked unpaid installment
+// @route   PUT /api/installments/:id/upi-claimed
+// @access  Private/Customer
+const reportUpiPayment = async (req, res, next) => {
+    try {
+        const installment = await Installment.findById(req.params.id);
+        if (!installment) {
+            res.status(404);
+            return next(new Error('Installment not found'));
+        }
+
+        if (installment.customer.toString() !== req.user._id.toString()) {
+            res.status(403);
+            return next(new Error('Not authorized to update this installment'));
+        }
+
+        if (installment.status === 'PAID') {
+            res.status(400);
+            return next(new Error('This installment is already marked as paid'));
+        }
+
+        const loanInstallments = await Installment.find({ loan: installment.loan })
+            .sort({ dueDate: 1 })
+            .select('_id status')
+            .lean();
+        const targetIndex = loanInstallments.findIndex(
+            (item) => item._id.toString() === installment._id.toString()
+        );
+        const isUnlocked =
+            targetIndex === 0 ||
+            (targetIndex > 0 && loanInstallments[targetIndex - 1].status === 'PAID');
+
+        if (!isUnlocked) {
+            res.status(400);
+            return next(new Error('Only your current unlocked installment can be marked as Completed by UPI'));
+        }
+
+        const { claimed, note } = req.body;
+        const nextClaimed = typeof claimed === 'boolean' ? claimed : !installment.customerPaidByUpi;
+
+        if (nextClaimed) {
+            installment.customerPaidByUpi = true;
+            installment.customerPaidByUpiAt = new Date();
+            if (typeof note === 'string') {
+                installment.customerUpiNote = note.trim().slice(0, 120);
+            }
+        } else {
+            installment.customerPaidByUpi = false;
+            installment.customerPaidByUpiAt = null;
+            installment.customerUpiNote = '';
+        }
+
+        await installment.save();
+
+        res.json({
+            message: installment.customerPaidByUpi
+                ? 'Marked as Completed by UPI. Admin has been notified to verify your payment.'
+                : 'Completed by UPI status removed.',
+            installment
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 module.exports = {
     markInstallmentPaid,
     checkOverdueInstallments,
     applyOverdueFinesAndCibil,
     cancelInstallmentOverdue,
-    bulkMarkInstallmentsPaid
+    bulkMarkInstallmentsPaid,
+    setInstallmentQrAmount,
+    reportUpiPayment
 };

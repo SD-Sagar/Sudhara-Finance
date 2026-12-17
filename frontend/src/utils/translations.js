@@ -82,6 +82,7 @@ export const translations = {
     "terms_and_conditions": "Terms and Conditions",
     "contact_information": "Contact Information",
     "go_back_to_dashboard": "Go Back to Dashboard",
+    "go_back": "Go Back",
     "important_notice": "IMPORTANT NOTICE TO APPLICANTS",
 
     "approve": "Approve",
@@ -118,6 +119,11 @@ export const translations = {
     "set_date": "Set Date",
     "edit_date": "Edit Date",
     "generate_approve": "Generate & Approve",
+    "completed_by_upi": "Completed by UPI",
+    "upi_claimed_pending": "UPI Paid Reported (Pending Verification)",
+    "upi_ref_placeholder": "Optional UTR / Ref / Note",
+    "upi_call_whatsapp_reminder": "Mandatory: Please also inform Admin via Call or WhatsApp.",
+    "save_note": "Save Note",
   },
   bn: {
     // Navigation
@@ -202,6 +208,7 @@ export const translations = {
     "terms_and_conditions": "শর্তাবলী",
     "contact_information": "যোগাযোগের তথ্য",
     "go_back_to_dashboard": "ড্যাশবোর্ডে ফিরে যান",
+    "go_back": "ফিরে যান",
     "important_notice": "আবেদনকারীদের জন্য গুরুত্বপূর্ণ বিজ্ঞপ্তি",
 
     "approve": "অনুমোদন করুন",
@@ -238,5 +245,10 @@ export const translations = {
     "set_date": "তারিখ দিন",
     "edit_date": "সম্পাদনা করুন",
     "generate_approve": "তৈরি এবং অনুমোদন করুন",
+    "completed_by_upi": "UPI-তে পেমেন্ট সম্পন্ন হয়েছে",
+    "upi_claimed_pending": "UPI পেমেন্ট জানানো হয়েছে (যাচাইয়ের অপেক্ষায়)",
+    "upi_ref_placeholder": "ঐচ্ছিক UTR / রেফারেন্স / নোট",
+    "upi_call_whatsapp_reminder": "বাধ্যতামূলক: অনুগ্রহ করে কল বা হোয়াটসঅ্যাপেও অ্যাডমিনকে জানান।",
+    "save_note": "নোট সেভ করুন",
   }
 };
